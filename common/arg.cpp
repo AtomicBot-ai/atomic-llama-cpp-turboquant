@@ -979,7 +979,12 @@ static bool common_params_parse_ex(int argc, char ** argv, common_params_context
         ));
     }
 
-    // Resolve the admitted Spark profile before the server sizes its logits buffer.
+    // Resolve draft geometry before the server sizes its slots and logits buffer.
+#ifdef GGML_USE_METAL
+    if (!skip_model_download) {
+        common_atomic_select_inkling_metal_dflash2(params);
+    }
+#endif
     params.speculative.draft.inkling_ada_profile = common_atomic_ada_dflash2_enabled(params);
     if (params.speculative.draft.inkling_ada_profile || common_atomic_spark_dflash2_enabled(params)) {
         auto & draft = params.speculative.draft;

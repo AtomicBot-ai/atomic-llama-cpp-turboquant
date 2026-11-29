@@ -403,7 +403,101 @@
         }
       ]
     },
-    "dflash2_sha256": "0dde9db3881f6874d45f0d48b75545e00ee69776ffffe0b479cacce529e3c230"
+    "dflash2_sha256": "0dde9db3881f6874d45f0d48b75545e00ee69776ffffe0b479cacce529e3c230",
+    "automatic_profile": {
+      "reference": "bd76b7ddd, previous explicit four-proposal probabilistic Metal profile",
+      "default_server_sha256": "58b8ba7a13131a8401b515dba0e5e8e4ff37d82d3575e6dea5c958a2fc65c764",
+      "protocol": "Manual seed 42, automatic seed 42, automatic seed 43, manual seed 43. Lunch and Sky at temperature 1, 192-token limit. One excluded Lunch warm-up per process. The automatic arm omitted the feature environment variable, device, layer placement, parallelism, speculative type, draft width, draft sampling and draft microbatch options. Both arms used the same models, target batch configuration and KV cache types.",
+      "per_case": {
+        "lunch": {
+          "previous_explicit": 50.5209,
+          "automatic": 50.8182
+        },
+        "sky": {
+          "previous_explicit": 58.2924,
+          "automatic": 59.0859
+        },
+        "both": {
+          "previous_explicit": 54.4107,
+          "automatic": 54.9406
+        }
+      },
+      "pairs": [
+        {
+          "case": "lunch",
+          "seed": 42,
+          "generated": 192,
+          "offered": 267,
+          "accepted": 124,
+          "finish": "length",
+          "message_sha256": "39014ea9ef26b7890f8e4245cc5603c34cb0311589beca105cd042f03af6aa2f",
+          "manual_decode_ms": 3804.59,
+          "default_decode_ms": 3769.873
+        },
+        {
+          "case": "sky",
+          "seed": 42,
+          "generated": 192,
+          "offered": 235,
+          "accepted": 132,
+          "finish": "length",
+          "message_sha256": "6c2961ebb49eaeb2ed0b0e1a8bba4e343301d4f281b2319c88c0cf8a1df806c0",
+          "manual_decode_ms": 3415.487,
+          "default_decode_ms": 3322.472
+        },
+        {
+          "case": "lunch",
+          "seed": 43,
+          "generated": 130,
+          "offered": 180,
+          "accepted": 85,
+          "finish": "stop",
+          "message_sha256": "e17d7758b6005a1d1cc10bf78984031420323210b488c1e3a5b5256cb008cf69",
+          "manual_decode_ms": 2529.428,
+          "default_decode_ms": 2527.083
+        },
+        {
+          "case": "sky",
+          "seed": 43,
+          "generated": 180,
+          "offered": 208,
+          "accepted": 128,
+          "finish": "stop",
+          "message_sha256": "3a44839bfc642d4dbb1e9fb6331663956c914997b6a5b9111cad0b4c3e116fad",
+          "manual_decode_ms": 2931.828,
+          "default_decode_ms": 2939.599
+        }
+      ],
+      "startup_checks": {
+        "minimal": {
+          "slots": 1,
+          "native_four": true
+        },
+        "override": {
+          "slots": 1,
+          "native_four": false
+        },
+        "disable": {
+          "slots": 1,
+          "native_four": false
+        },
+        "slots": {
+          "slots": 2,
+          "native_four": false
+        },
+        "dspark": {
+          "slots": 1,
+          "native_four": false
+        }
+      },
+      "startup_configurations": {
+        "minimal": "Only target and draft GGUFs, 4096 context and HTTP binding. A short completion also ran.",
+        "override": "Explicit width 2 and greedy draft sampling",
+        "disable": "Feature environment variable set to 0, one slot",
+        "slots": "Explicit two slots",
+        "dspark": "DSpark GGUF with one slot"
+      }
+    }
   },
   "cuda": {
     "Spark": {

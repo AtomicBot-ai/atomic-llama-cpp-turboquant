@@ -374,6 +374,54 @@ bool common_atomic_inkling_dspark_enabled(const common_params & params) {
     return inkling_budget_profile(params, COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK);
 }
 
+#ifdef GGML_USE_METAL
+void common_atomic_select_inkling_metal_dflash2(common_params & p) {
+    auto & spec = p.speculative;
+    auto & draft = spec.draft;
+    const char * mode = std::getenv("LLAMA_EXPERIMENTAL_METAL_DFLASH2_NATIVE_BLOCK");
+    if ((mode && std::strcmp(mode, "1") != 0) || (p.n_parallel != 1 && p.n_parallel != -1) ||
+            common_atomic_budget_enabled(p) || p.engine_memory_auto || spec.has_synth() ||
+            p.model.path.empty() || draft.mparams.path.empty() || p.n_gpu_layers == 0 || draft.n_gpu_layers == 0 ||
+            draft.atomic_adaptive_dflash || draft.p_min != 0.0f || draft.n_min > 4 ||
+            (draft.n_max_explicit && draft.n_max != 4) || (draft.sampling_explicit && !draft.probabilistic) ||
+            p.n_batch < 8 || p.n_ubatch < 8 || (draft.n_ubatch && draft.n_ubatch < 8)) {
+        return;
+    }
+    // A local -md file is classified as draft-dflash until its selector head is loaded.
+    int family_count = 0;
+    for (const auto type : spec.types) {
+        if (type == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH || type == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2) {
+            ++family_count;
+        } else if (type != COMMON_SPECULATIVE_TYPE_NONE) {
+            return;
+        }
+    }
+    if (family_count != 1) {
+        return;
+    }
+    const auto dev = p.devices.empty() ? ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU) : p.devices.front();
+    if (!dev || p.devices.size() > 2 || std::strcmp(ggml_backend_reg_name(ggml_backend_dev_backend_reg(dev)), "MTL") ||
+            (!draft.devices.empty() && (draft.devices.size() > 2 || draft.devices.front() != dev))) {
+        return;
+    }
+    gguf_context_ptr target(gguf_init_from_file(p.model.path.c_str(), {true, nullptr}));
+    if (!target || !metadata_string(target.get(), "general.architecture", "inkling2_loop")) {
+        return;
+    }
+    gguf_context_ptr head(gguf_init_from_file(draft.mparams.path.c_str(), {true, nullptr}));
+    if (!head || !metadata_string(head.get(), "general.architecture", "dflash") ||
+            !metadata_u32(head.get(), "dflash.block_size", 8) || !metadata_u32(head.get(), "dflash.selector_top_k", 16) ||
+            gguf_find_tensor(head.get(), "selector_hidden.weight") < 0 || gguf_find_tensor(head.get(), "markov_w1.weight") >= 0) {
+        return;
+    }
+
+    p.n_parallel = 1;
+    draft.inkling_metal_native_block = true;
+    draft.n_max = 4;
+    draft.probabilistic = true;
+}
+#endif
+
 bool common_atomic_ada_dflash2_enabled(const common_params & p) {
 #ifdef __linux__
     const auto & spec = p.speculative;

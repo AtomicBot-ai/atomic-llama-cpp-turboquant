@@ -1679,7 +1679,8 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
 #ifdef GGML_USE_METAL
         // Keep the trained draft geometry while the target still verifies at most four proposals.
         const char * metal = std::getenv("LLAMA_EXPERIMENTAL_METAL_DFLASH2_NATIVE_BLOCK");
-        if (metal && std::strcmp(metal, "1") == 0 && native_four && block_size == 8 && selector_top_k == 16 &&
+        if ((this->params.inkling_metal_native_block || (metal && std::strcmp(metal, "1") == 0)) &&
+                native_four && block_size == 8 && selector_top_k == 16 &&
                 llama_n_batch(this->params.ctx_dft) >= 8 && this->params.n_min <= 4) {
             const auto * draft = llama_get_model(this->params.ctx_dft);
             const auto device = llama_model_get_device(target, 0);

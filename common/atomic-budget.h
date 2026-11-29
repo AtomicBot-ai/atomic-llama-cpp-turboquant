@@ -15,5 +15,6 @@ bool common_atomic_ada_dflash2_enabled(const common_params & params);
 bool common_atomic_spark_dflash2_enabled(const common_params & params);
 bool common_atomic_inkling_dspark_enabled(const common_params & params);
 #ifdef GGML_USE_METAL
+void common_atomic_select_inkling_metal_dflash2(common_params & params);
 void common_atomic_select_inkling_metal_profile(common_params & params);
 #endif

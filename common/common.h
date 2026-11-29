@@ -346,6 +346,7 @@ struct common_params_speculative_draft {
     bool n_ubatch_explicit = false;
     bool sampling_explicit = false;
     bool inkling_ada_profile = false;
+    bool inkling_metal_native_block = false;
     int32_t n_max = 3; // maximum number of tokens to draft during speculative decoding
     int32_t n_min = 0; // minimum number of draft tokens to use for speculative decoding
 
