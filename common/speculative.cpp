@@ -12,6 +12,9 @@
 #include "atomic-budget.h"
 #include "atomic-dflash-depth.h"
 #include "../src/llama-atomic.h"
+#ifdef GGML_USE_METAL
+#include "../src/llama-ext.h"
+#endif
 
 #include <algorithm>
 #include <cassert>
@@ -1655,7 +1658,7 @@ public:
 // DFlash2: walks the lattice of the selector over the top-k candidates of the block
 struct common_speculative_impl_draft_dflash2 final : public common_speculative_impl_draft_dflash {
     int32_t selector_top_k = 0;
-    bool spark_native_block = false;
+    bool use_native_block = false;
 
     // probabilistic drafting: one generator per sequence and the seed it was last seeded with (-1: reseed)
     std::vector<std::mt19937> dflash2_rng;
@@ -1666,12 +1669,34 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
         : common_speculative_impl_draft_dflash(params, n_seq, COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2)
     {
         selector_top_k = llama_model_dflash_selector_top_k(llama_get_model(this->params.ctx_dft));
-        if (this->params.inkling_ada_profile || llama_atomic_spark_nvfp4_target(llama_get_model(this->params.ctx_tgt))) {
+        const auto * target = llama_get_model(this->params.ctx_tgt);
+        const bool native_four = n_seq == 1 && this->params.probabilistic && this->params.n_max == 4 &&
+                !this->params.atomic_adaptive_dflash && llama_n_ubatch(this->params.ctx_dft) >= 8;
+        if (this->params.inkling_ada_profile || llama_atomic_spark_nvfp4_target(target)) {
             const char * mode = std::getenv("LLAMA_EXPERIMENTAL_SPARK_DFLASH_NATIVE_BLOCK");
-            const bool default_native = n_seq == 1 && this->params.probabilistic && this->params.n_max == 4 &&
-                    !this->params.atomic_adaptive_dflash && llama_n_ubatch(this->params.ctx_dft) >= 8;
-            spark_native_block = block_size == 8 && (mode ? std::strcmp(mode, "1") == 0 : default_native);
+            use_native_block = block_size == 8 && (mode ? std::strcmp(mode, "1") == 0 : native_four);
         }
+#ifdef GGML_USE_METAL
+        // Keep the trained draft geometry while the target still verifies at most four proposals.
+        const char * metal = std::getenv("LLAMA_EXPERIMENTAL_METAL_DFLASH2_NATIVE_BLOCK");
+        if (metal && std::strcmp(metal, "1") == 0 && native_four && block_size == 8 && selector_top_k == 16 &&
+                llama_n_batch(this->params.ctx_dft) >= 8 && this->params.n_min <= 4) {
+            const auto * draft = llama_get_model(this->params.ctx_dft);
+            const auto device = llama_model_get_device(target, 0);
+            char arch[32] = {};
+            llama_budget_data budget = {};
+            if (device && llama_model_n_devices(target) == 1 && llama_model_n_devices(draft) == 1 &&
+                    llama_model_get_device(draft, 0) == device &&
+                    std::strcmp(ggml_backend_reg_name(ggml_backend_dev_backend_reg(device)), "MTL") == 0 &&
+                    llama_model_meta_val_str(target, "general.architecture", arch, sizeof(arch)) >= 0 &&
+                    std::strcmp(arch, "inkling2_loop") == 0 &&
+                    !llama_memory_budget_get(this->params.ctx_tgt, &budget) &&
+                    !llama_memory_budget_get(this->params.ctx_dft, &budget)) {
+                use_native_block = true;
+                LOG_INF("%s: Metal DFlash2 uses eight draft positions for four proposals\n", __func__);
+            }
+        }
+#endif
         dflash2_rng.resize(n_seq);
         dflash2_seed.assign(n_seq, -1);
         if (this->params.atomic_adaptive_dflash) {
@@ -1721,7 +1746,7 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
             const int32_t n = (int32_t) dp.pos0;
 
             // Noncausal draft attention sees the trained block even when the target checks a shorter prefix.
-            const int32_t n_draft = spark_native_block ? block_size - 1 : params.n_max;
+            const int32_t n_draft = use_native_block ? block_size - 1 : params.n_max;
             const int32_t n_block_tokens = n_draft + 1;
             i_block_beg[seq_id] = batch.size();
             n_block    [seq_id] = n_block_tokens;
