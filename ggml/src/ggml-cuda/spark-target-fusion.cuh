@@ -131,3 +131,153 @@ static bool spark_target_try_clip(ggml_backend_cuda_context * ctx, ggml_cgraph *
         cur->ne[0], ggml_get_op_params_f32(ops[2], 0));
     return true;
 }
+
+#include "mma.cuh"
+
+// Width-five loop controller. Match mmf.cuh at 4f04fe47a: independent
+// 8-warp K chains for the down projection, then a warp-ordered FP32 sum.
+static __global__ void spark_five_down(const float * weight, const float * input, float * partial) {
+#if defined(AMPERE_MMA_AVAILABLE)
+    using namespace ggml_cuda_mma;
+    __shared__ __align__(16) float slab[16][36];
+    const int lane = threadIdx.x;
+    const int row = blockIdx.x * 16;
+    const int chain = blockIdx.y;
+    tile<16,8,float> result;
+    for (int col = 32*chain; col < 4608; col += 256) {
+        tile<16,8,float> a[4];
+#pragma unroll
+        for (int i = 0; i < 16; ++i) { slab[i][lane] = weight[(row+i)*4608 + col+lane]; }
+        __syncwarp();
+#pragma unroll
+        for (int k = 0; k < 4; ++k) { load_ldmatrix(a[k], &slab[0][8*k], 36); }
+        __syncwarp();
+#pragma unroll
+        for (int i = 0; i < 8; ++i) { slab[i][lane] = i < 5 ? input[i*4608+col+lane] : 0; }
+        __syncwarp();
+#pragma unroll
+        for (int k = 0; k < 4; ++k) {
+            tile<8,8,float> b;
+            load_ldmatrix(b, &slab[0][8*k], 36);
+            mma(result,a[k],b);
+        }
+        __syncwarp();
+    }
+#pragma unroll
+    for (int i = 0; i < result.ne; ++i) {
+        const int token = result.get_j(i);
+        if (token < 5) { partial[(chain*5+token)*64+row+result.get_i(i)] = result.x[i]; }
+    }
+#endif
+}
+
+static __global__ void spark_five_linear(const float * partial, const float * gain, const float * forget,
+        const float * cur, const float * message, float * dst) {
+#if defined(AMPERE_MMA_AVAILABLE)
+    using namespace ggml_cuda_mma;
+    __shared__ __align__(16) float rank[8][64];
+    __shared__ __align__(16) float slab[4][16][36];
+    const int lane = threadIdx.x, warp = threadIdx.y;
+    const int row = (blockIdx.x*4+warp)*16;
+    for (int i = 32*warp+lane; i < 8*64; i += 128) {
+        float sum = 0;
+        if (i < 5*64) {
+#pragma unroll
+            for (int chain = 0; chain < 8; ++chain) { sum = __fadd_rn(sum,partial[chain*5*64+i]); }
+        }
+        rank[i/64][i%64] = sum;
+    }
+    __syncthreads();
+    tile<16,8,float> g, f;
+#pragma unroll
+    for (int col = 0; col < 64; col += 32) {
+        tile<8,8,float> b[4];
+#pragma unroll
+        for (int k = 0; k < 4; ++k) { load_ldmatrix(b[k], &rank[0][col+8*k],64); }
+#pragma unroll
+        for (int side = 0; side < 2; ++side) {
+            const float * w = side == 0 ? gain : forget;
+#pragma unroll
+            for (int i = 0; i < 16; ++i) { slab[warp][i][lane] = w[(row+i)*64+col+lane]; }
+            __syncwarp();
+#pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                tile<16,8,float> a;
+                load_ldmatrix(a,&slab[warp][0][8*k],36);
+                if (side == 0) { mma(g,a,b[k]); } else { mma(f,a,b[k]); }
+            }
+            __syncwarp();
+        }
+    }
+#pragma unroll
+    for (int i = 0; i < g.ne; ++i) {
+        const int token = g.get_j(i);
+        if (token < 5) {
+            const int pos = token*2304+row+g.get_i(i);
+            // mmf's one-warp projection also sums the fragment into positive zero.
+            const float v = __fmul_rn(tanhf(__fadd_rn(0.0f,f.x[i])),cur[pos]);
+            const float u = __fmul_rn(tanhf(__fadd_rn(0.0f,g.x[i])),message[pos]);
+            dst[pos] = __fadd_rn(__fsub_rn(cur[pos],v),u);
+        }
+    }
+#endif
+}
+
+static __global__ void spark_five_equal(const float * original, const float * candidate, float * dst) {
+    const int i = blockIdx.x*blockDim.x + threadIdx.x;
+    if (i < 5*2304) {
+        if (__float_as_uint(original[i]) != __float_as_uint(candidate[i])) { asm volatile("trap;"); }
+        dst[i] = candidate[i];
+    }
+}
+
+static bool spark_try_five_control(ggml_backend_cuda_context * ctx, ggml_cgraph * graph, int i) {
+    static const bool enabled = [] {
+        const char * mode = std::getenv("LLAMA_EXPERIMENTAL_SPARK_FIVE_CONTROL");
+        return !mode || std::strcmp(mode, "1") == 0;
+    }();
+    if (!enabled || i+3 >= graph->n_nodes || graph->nodes[i+3]->op != GGML_OP_CUSTOM) { return false; }
+#ifdef GGML_CUDA_INKLING_ADA
+    constexpr int supported_cc = GGML_CUDA_CC_ADA_LOVELACE;
+#else
+    constexpr int supported_cc = GGML_CUDA_CC_GB10;
+#endif
+    if (ggml_cuda_info().devices[ctx->device].cc != supported_cc ||
+            !ctx->stream_context().concurrent_events.empty()) { return false; }
+    auto ** op = graph->nodes + i;
+    auto * down = op[0], * out = op[3];
+    if (op[1]->op != GGML_OP_MUL_MAT || op[2]->op != GGML_OP_MUL_MAT || out->op != GGML_OP_CUSTOM ||
+            !spark_verify_owned(out) || out->op_params[spark_op_tag] != spark_control) { return false; }
+    auto * g = out->src[2], * f = out->src[3];
+    if (!((g == op[1] && f == op[2]) || (f == op[1] && g == op[2])) || g->src[1] != down || f->src[1] != down) {
+        return false;
+    }
+    auto * wd=down->src[0], * input=down->src[1], * wg=g->src[0], * wf=f->src[0];
+    auto * cur=out->src[0], * msg=out->src[1];
+    const auto matrix = [](const ggml_tensor * t, int k, int n) {
+        return t && t->type == GGML_TYPE_F32 && ggml_is_matrix(t) && ggml_is_contiguous(t) && t->ne[0]==k && t->ne[1]==n;
+    };
+    if (!matrix(wd,4608,64) || !matrix(input,4608,5) || !matrix(wg,64,2304) || !matrix(wf,64,2304) ||
+            !matrix(cur,2304,5) || !matrix(msg,2304,5) || !matrix(out,2304,5) ||
+            !ggml_can_fuse_subgraph(graph,i,{GGML_OP_MUL_MAT,GGML_OP_MUL_MAT,GGML_OP_MUL_MAT,GGML_OP_CUSTOM},{i+3})) {
+        return false;
+    }
+    for (const ggml_tensor * t : {cur,msg,wg,wf}) {
+        const auto x = reinterpret_cast<uintptr_t>(t->data), y = reinterpret_cast<uintptr_t>(out->data);
+        if ((t == cur || t == msg) && x == y) { continue; }
+        if (x < y + ggml_nbytes(out) && y < x + ggml_nbytes(t)) { return false; }
+    }
+    static const bool check = ggml_cuda_env_flag("LLAMA_EXPERIMENTAL_SPARK_FIVE_CONTROL_COMPARE");
+    ggml_cuda_pool_alloc<float> partial(ctx->pool(), 8*5*64);
+    ggml_cuda_pool_alloc<float> checked(ctx->pool());
+    if (check) { checked.alloc(5*2304); }
+    const auto data = [](const ggml_tensor * t) { return static_cast<const float *>(t->data); };
+    auto * dst = static_cast<float *>(out->data);
+    spark_five_down<<<dim3(4,8),32,0,ctx->stream()>>>(data(wd),data(input),partial.ptr);
+    spark_five_linear<<<36,dim3(32,4),0,ctx->stream()>>>(partial.ptr,data(wg),data(wf),data(cur),data(msg),check ? checked.ptr : dst);
+    if (check) {
+        for (int j=0; j<4; ++j) { GGML_ASSERT(ggml_cuda_compute_forward(*ctx,op[j])); }
+        spark_five_equal<<<45,256,0,ctx->stream()>>>(dst,checked.ptr,dst);
+    }
+    return true;
+}

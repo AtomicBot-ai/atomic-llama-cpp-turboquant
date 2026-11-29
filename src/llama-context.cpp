@@ -548,6 +548,18 @@ llama_context::llama_context(
                             ggml_backend_reg_get_proc_address(ggml_backend_dev_backend_reg(dev.dev), "ggml_backend_cuda_set_spark_prompt_pool"));
                 }
             }
+            if (budget_control && model.arch == LLM_ARCH_DFLASH && !model.hparams.inkling2_dspark &&
+                    model.dflash_selector_hidden && model.devices.size() == 1 && cparams.ctx_other &&
+                    llama_atomic_spark_nvfp4_target(&cparams.ctx_other->model) &&
+                    cparams.ctx_other->model.memory_contract->spark_dflash2_draft &&
+                    model.memory_contract->ledger == cparams.ctx_other->model.memory_contract->ledger) {
+                const char * mode = std::getenv("LLAMA_EXPERIMENTAL_SPARK_DFLASH2_HOLD_POOL");
+                if (!mode || std::strcmp(mode, "1") == 0) {
+                    budget_control->spark_backend = backend.get();
+                    budget_control->set_spark_prompt_pool = reinterpret_cast<decltype(budget_control->set_spark_prompt_pool)>(
+                            ggml_backend_reg_get_proc_address(ggml_backend_dev_backend_reg(dev.dev), "ggml_backend_cuda_set_spark_prompt_pool"));
+                }
+            }
             backends.emplace_back(std::move(backend));
         }
 
@@ -2149,9 +2161,17 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
         short_spark_prompt = mode && std::strcmp(mode, "1") == 0 && expert_executor->inkling_all_resident();
     }
 #endif
-    const bool spark_prompt = (short_spark_prompt || (!expert_decode && ubatch.n_tokens >= 512) || cparams.spark_draft_ids ||
+    bool spark_prompt = (short_spark_prompt || (!expert_decode && ubatch.n_tokens >= 512) || cparams.spark_draft_ids ||
             (cparams.ctx_state_src == this && model.hparams.inkling2_dspark)) && budget_control &&
             budget_control->set_spark_prompt_pool && !cparams.cb_eval;
+    // The admitted DFlash2 drafter reuses charged temporaries within a hold only.
+    // Feature injection uses a different graph, even when its batch also has eight rows.
+    if (budget_control && budget_control->set_spark_prompt_pool && model.arch == LLM_ARCH_DFLASH &&
+            !model.hparams.inkling2_dspark && model.dflash_selector_hidden) {
+        spark_prompt = !cparams.cb_eval && ubatch.token && !ubatch.embd && !ubatch.embd_row &&
+                ubatch.n_tokens == 8 && model.hparams.dflash_block_size == 8 && ubatch.n_seqs_unq == 1 &&
+                cparams.ctx_other->expert_executor && cparams.ctx_other->expert_executor->inkling_all_resident();
+    }
     if (spark_prompt) { budget_control->set_spark_prompt_pool(budget_control->spark_backend, true); }
     const auto status = graph_compute(res->get_gf(), ubatch.n_tokens > 1);
     if (spark_prompt) { budget_control->set_spark_prompt_pool(budget_control->spark_backend, false); }

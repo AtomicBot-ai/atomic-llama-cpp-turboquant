@@ -2898,12 +2898,17 @@ static void ggml_cuda_mul_mat_id(ggml_backend_cuda_context & ctx, ggml_tensor * 
 
 #if defined(USE_CUDA_GRAPH) && defined(_WIN32) && (defined(_M_ARM64) || defined(__aarch64__)) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
 #define GGML_CUDA_SPARK_VERIFY
+#elif defined(__linux__) && defined(USE_CUDA_GRAPH) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+#define GGML_CUDA_INKLING_ADA
+#endif
+
+#if defined(GGML_CUDA_SPARK_VERIFY) || defined(GGML_CUDA_INKLING_ADA)
 #include "spark-verify.cuh"
 #endif
 
 static bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct ggml_tensor * dst) {
     switch (dst->op) {
-#ifdef GGML_CUDA_SPARK_VERIFY
+#if defined(GGML_CUDA_SPARK_VERIFY) || defined(GGML_CUDA_INKLING_ADA)
         case GGML_OP_CUSTOM:
             return spark_verify_dispatch(ctx, dst);
 #endif
@@ -4561,7 +4566,7 @@ static bool ggml_cuda_can_fuse(const struct ggml_cgraph *                cgraph,
     return false;
 }
 
-#ifdef GGML_CUDA_SPARK_VERIFY
+#if defined(GGML_CUDA_SPARK_VERIFY) || defined(GGML_CUDA_INKLING_ADA)
 #include "spark-target-fusion.cuh"
 #endif
 
@@ -4574,6 +4579,9 @@ static int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph 
 
     ggml_tensor * node = cgraph->nodes[i];
 
+#if defined(GGML_CUDA_SPARK_VERIFY) || defined(GGML_CUDA_INKLING_ADA)
+    if (node->op == GGML_OP_MUL_MAT && spark_try_five_control(cuda_ctx,cgraph,i)) { return 3; }
+#endif
 #ifdef GGML_CUDA_SPARK_VERIFY
     if (spark_target_capture) {
         if (node->op == GGML_OP_MUL_MAT && spark_target_try_project(cuda_ctx, cgraph, i)) { return 2; }
@@ -6470,7 +6478,7 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
     }
 
     switch (op->op) {
-#ifdef GGML_CUDA_SPARK_VERIFY
+#if defined(GGML_CUDA_SPARK_VERIFY) || defined(GGML_CUDA_INKLING_ADA)
         case GGML_OP_CUSTOM:
             return spark_verify_owned(op);
 #endif
@@ -7175,8 +7183,25 @@ static bool ggml_backend_cuda_enable_observed_pool(ggml_backend_t backend) {
 
 static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
     GGML_UNUSED(reg);
+#ifdef GGML_CUDA_INKLING_ADA
+    if (strcmp(name, "ggml_backend_cuda_inkling_ada_device_v1") == 0) {
+        return (void *) +[](ggml_backend_dev_t device) {
+            const auto * ctx = static_cast<ggml_backend_cuda_device_context *>(device->context);
+            return ggml_cuda_info().devices[ctx->device].cc == GGML_CUDA_CC_ADA_LOVELACE;
+        };
+    }
+    if (strcmp(name, "ggml_backend_cuda_inkling_hold_conv_v1") == 0) {
+        return (void *) spark_make_dflash_hold_conv;
+    }
+    if (strcmp(name, "ggml_backend_cuda_inkling_five_control_v1") == 0) {
+        return (void *) ggml_backend_cuda_spark_inkling_control_v1<false>;
+    }
+#endif
 #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
 #if defined(USE_CUDA_GRAPH) && defined(_WIN32) && (defined(_M_ARM64) || defined(__aarch64__))
+    if (strcmp(name, "ggml_backend_cuda_spark_dflash_hold_conv_v1") == 0) {
+        return (void *) spark_make_dflash_hold_conv;
+    }
     if (strcmp(name, "ggml_backend_cuda_spark_target_pack_v1") == 0) {
         return spark_target_fusion_enabled() ? (void *) spark_target_make_pack : nullptr;
     }

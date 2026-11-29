@@ -1,8 +1,11 @@
+#include <cstdlib>
+#include <cstring>
+
 // Private single-sequence Inkling verify operations. The graph builder pins
 // these nodes to the same backend that supplied their constructors.
 constexpr int spark_op_tag = GGML_MAX_OP_PARAMS / sizeof(int32_t) - 1;
 enum spark_verify_op { spark_conv = 0x53564331, spark_mask, spark_control, spark_depth, spark_clip, spark_control_project,
-    spark_target_control, spark_target_mask, spark_target_short_conv, spark_target_depth_pack };
+    spark_target_control, spark_target_mask, spark_target_short_conv, spark_target_depth_pack, spark_dflash_hold_conv };
 
 static void spark_verify_device_only(ggml_tensor *, int, int, void *) {
     GGML_ABORT("Spark verification op requires the CUDA backend");
@@ -12,7 +15,7 @@ static bool spark_verify_owned(const ggml_tensor * t) {
     ggml_custom_op_params params;
     memcpy(&params, t->op_params, sizeof(params));
     return params.fun == spark_verify_device_only &&
-            t->op_params[spark_op_tag] >= spark_conv && t->op_params[spark_op_tag] <= spark_target_depth_pack;
+            t->op_params[spark_op_tag] >= spark_conv && t->op_params[spark_op_tag] <= spark_dflash_hold_conv;
 }
 
 // The same process-start switch gates both factory lookup and capture policy.
@@ -195,6 +198,34 @@ static ggml_tensor * spark_target_make_pack(ggml_context * ctx, ggml_tensor * cu
     return dst;
 }
 
+// Fixed two-tap DFlash2 convolution. Each FP32 operation matches a separate ggml node.
+static __global__ void spark_dflash_hold_conv_kernel(const float * hidden, const float * dynamic,
+        const float * base, float * out, int side) {
+    constexpr int channels = 2304, groups = channels / 16;
+    const int c = blockIdx.x * blockDim.x + threadIdx.x;
+    const int row = blockIdx.y;
+    const int dyn = (row * 4 + side * 2) * groups + c / 16;
+    const int bias = side * 2 * channels + c;
+    const float w0 = __fadd_rn(dynamic[dyn], base[bias]);
+    const float w1 = __fadd_rn(dynamic[dyn + groups], base[bias + channels]);
+    const float prev = row ? hidden[(row - 1) * channels + c] : 0.f;
+    out[row * channels + c] = __fadd_rn(__fmul_rn(w0, hidden[row * channels + c]), __fmul_rn(w1, prev));
+}
+
+static ggml_tensor * spark_make_dflash_hold_conv(ggml_context * ctx, ggml_tensor * hidden,
+        ggml_tensor * dynamic, ggml_tensor * base, int side) {
+    if (side < 0 || side > 1 || hidden->type != GGML_TYPE_F32 || dynamic->type != GGML_TYPE_F32 ||
+            base->type != GGML_TYPE_F32 || !ggml_is_contiguous(hidden) || !ggml_is_contiguous(dynamic) ||
+            !ggml_is_contiguous(base) || !ggml_is_matrix(hidden) || !ggml_is_matrix(dynamic) ||
+            hidden->ne[0] != 2304 || hidden->ne[1] != 8 || dynamic->ne[0] != 576 || dynamic->ne[1] != 8 ||
+            base->ne[0] != 2304 || base->ne[1] != 2 || base->ne[2] != 2 || base->ne[3] != 1) { return nullptr; }
+    ggml_tensor * inputs[] = { hidden, dynamic, base };
+    auto * dst = ggml_custom_4d(ctx, GGML_TYPE_F32, 2304, 8, 1, 1, inputs, 3, spark_verify_device_only, 1, nullptr);
+    dst->op_params[spark_op_tag] = spark_dflash_hold_conv;
+    dst->op_params[spark_op_tag-1] = side;
+    return dst;
+}
+
 static bool spark_verify_dispatch(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     if (!spark_verify_owned(dst)) { return false; }
     const auto f = [&](int i) { return static_cast<const float *>(dst->src[i]->data); };
@@ -216,6 +247,10 @@ static bool spark_verify_dispatch(ggml_backend_cuda_context & ctx, ggml_tensor *
             }
             spark_depth_kernel<<<dim3(dst->ne[1],dst->ne[2]),256,0,ctx.stream()>>>(states, f(0),
                     static_cast<float *>(dst->data), depth, width, dst->ne[1]);
+        } break;
+        case spark_dflash_hold_conv: {
+            spark_dflash_hold_conv_kernel<<<dim3(9, 8), 256, 0, ctx.stream()>>>(f(0), f(1), f(2),
+                    static_cast<float *>(dst->data), dst->op_params[spark_op_tag-1]);
         } break;
         case spark_target_depth_pack: {
             spark_depth_states inputs{};

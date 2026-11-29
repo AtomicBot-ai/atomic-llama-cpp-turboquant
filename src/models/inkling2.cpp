@@ -307,7 +307,20 @@ ggml_tensor * llama_model_inkling2::graph::control(ggml_tensor * cur, ggml_tenso
 
     ggml_tensor * gain   = build_lora_mm(loop.ctrl_gain[ctrl],   gate);
     ggml_tensor * forget = build_lora_mm(loop.ctrl_forget[ctrl], gate);
-    if (control_kernel && inkling_dense_backend) {
+    bool use_control_kernel = control_kernel && inkling_dense_backend;
+#ifdef __linux__
+    // An explicit CPU placement for any projection must remain on its chosen device.
+    if (use_control_kernel) {
+        const auto device = ggml_backend_get_device(inkling_dense_backend);
+        for (const auto weight : {loop.ctrl_down[ctrl], loop.ctrl_gain[ctrl], loop.ctrl_forget[ctrl]}) {
+            if (!weight->buffer || ggml_backend_buft_get_device(ggml_backend_buffer_get_type(weight->buffer)) != device) {
+                use_control_kernel = false;
+                break;
+            }
+        }
+    }
+#endif
+    if (use_control_kernel) {
         if (auto * fused = control_kernel(ctx0, cur, message, gain, forget)) {
             ggml_backend_sched_set_tensor_backend(sched, fused, inkling_dense_backend);
             return fused;

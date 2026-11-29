@@ -4,6 +4,8 @@
 #include "llama-expert-executor.h"
 #include "llama-expert-acceleration.h"
 
+#include "llama-inkling-cuda-profile.h"
+
 #include <cstdlib>
 #include <cstring>
 
@@ -195,6 +197,28 @@ llama_model_inkling2_loop::graph::graph(const llm_graph_params & params) : llama
                 inkling_dense_backend = backend;
             }
             break;
+        }
+    }
+#endif
+
+#ifdef __linux__
+    if (!model.memory_contract && n_tokens == 5 && n_outputs == 5 && ubatch.n_seqs == 1 &&
+            cparams.embeddings_layer_inp.size() > 48 && cparams.embeddings_layer_inp[5] &&
+            cparams.embeddings_layer_inp[23] && cparams.embeddings_layer_inp[41] && cparams.embeddings_layer_inp[48] &&
+            model.devices.size() == 1 && model.n_gpu_layers() > hparams.n_layer_all &&
+            llama_inkling_ada_device(model.dev_output()) && !cparams.cb_eval) {
+        const char * mode = std::getenv("LLAMA_EXPERIMENTAL_SPARK_FIVE_CONTROL");
+        if (!mode || std::strcmp(mode, "1") == 0) {
+            const auto dev = model.dev_output();
+            const auto reg = ggml_backend_dev_backend_reg(dev);
+            for (int i = 0; i < ggml_backend_sched_get_n_backends(sched); ++i) {
+                const auto backend = ggml_backend_sched_get_backend(sched, i);
+                if (ggml_backend_get_device(backend) != dev) { continue; }
+                control_kernel = reinterpret_cast<decltype(control_kernel)>(
+                        ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_inkling_five_control_v1"));
+                if (control_kernel) { inkling_dense_backend = backend; }
+                break;
+            }
         }
     }
 #endif

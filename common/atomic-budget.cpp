@@ -2,6 +2,7 @@
 #include "log.h"
 #include "../src/llama-atomic.h"
 #include "../src/llama-qwen35-metal-profile.h"
+#include "../src/llama-inkling-cuda-profile.h"
 #include "ggml-cpp.h"
 #include "gguf.h"
 
@@ -371,6 +372,34 @@ static bool inkling_budget_profile(const common_params & params, common_speculat
 
 bool common_atomic_inkling_dspark_enabled(const common_params & params) {
     return inkling_budget_profile(params, COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK);
+}
+
+bool common_atomic_ada_dflash2_enabled(const common_params & p) {
+#ifdef __linux__
+    const auto & spec = p.speculative;
+    if (!common_atomic_budget_enabled(p) && p.n_parallel == 1 &&
+            p.n_gpu_layers != 0 && spec.draft.n_gpu_layers != 0 && !p.model.path.empty() &&
+            !spec.draft.mparams.path.empty() && !spec.has_synth() &&
+            std::count(spec.types.begin(), spec.types.end(), COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2) == 1 &&
+            std::all_of(spec.types.begin(), spec.types.end(), [](common_speculative_type type) {
+                return type == COMMON_SPECULATIVE_TYPE_NONE || type == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2;
+            })) {
+        const auto device = p.devices.empty() ? ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU) : p.devices.front();
+        if (p.devices.size() <= 2 && llama_inkling_ada_device(device) &&
+                (spec.draft.devices.empty() || (spec.draft.devices.size() <= 2 && spec.draft.devices.front() == device))) {
+            gguf_context_ptr target(gguf_init_from_file(p.model.path.c_str(), {true, nullptr}));
+            if (target && metadata_string(target.get(), "general.architecture", "inkling2_loop")) {
+                gguf_context_ptr draft(gguf_init_from_file(spec.draft.mparams.path.c_str(), {true, nullptr}));
+                return draft && metadata_string(draft.get(), "general.architecture", "dflash") &&
+                        metadata_u32(draft.get(), "dflash.block_size", 8) &&
+                        metadata_u32(draft.get(), "dflash.selector_top_k", 16);
+            }
+        }
+    }
+#else
+    (void) p;
+#endif
+    return false;
 }
 
 bool common_atomic_spark_dflash2_enabled(const common_params & params) {

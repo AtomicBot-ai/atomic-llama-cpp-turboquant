@@ -1666,9 +1666,11 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
         : common_speculative_impl_draft_dflash(params, n_seq, COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2)
     {
         selector_top_k = llama_model_dflash_selector_top_k(llama_get_model(this->params.ctx_dft));
-        if (llama_atomic_spark_nvfp4_target(llama_get_model(this->params.ctx_tgt))) {
+        if (this->params.inkling_ada_profile || llama_atomic_spark_nvfp4_target(llama_get_model(this->params.ctx_tgt))) {
             const char * mode = std::getenv("LLAMA_EXPERIMENTAL_SPARK_DFLASH_NATIVE_BLOCK");
-            spark_native_block = mode && std::strcmp(mode, "1") == 0 && block_size == 8;
+            const bool default_native = n_seq == 1 && this->params.probabilistic && this->params.n_max == 4 &&
+                    !this->params.atomic_adaptive_dflash && llama_n_ubatch(this->params.ctx_dft) >= 8;
+            spark_native_block = block_size == 8 && (mode ? std::strcmp(mode, "1") == 0 : default_native);
         }
         dflash2_rng.resize(n_seq);
         dflash2_seed.assign(n_seq, -1);
