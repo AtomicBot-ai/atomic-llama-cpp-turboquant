@@ -115,18 +115,9 @@ static server_role_type server_role_detect(const common_params & params, server_
     return has_model ? SERVER_ROLE_INSTANCE : SERVER_ROLE_ROUTER;
 }
 
-// adjust the params for the role; returns false on a configuration error
-static bool server_prepare_params(common_params & params, server_role_type role_type) {
+// An instance selects its slots after resolving the target and draft model files.
+static void server_prepare_slots(common_params & params, server_role_type role_type) {
     if (role_type != SERVER_ROLE_ROUTER) {
-        // validate batch size for embeddings
-        // embeddings require all tokens to be processed in a single ubatch
-        // see https://github.com/ggml-org/llama.cpp/issues/12836
-        if (params.embedding && params.n_batch > params.n_ubatch) {
-            SRV_WRN("embeddings enabled with n_batch (%d) > n_ubatch (%d)\n", params.n_batch, params.n_ubatch);
-            SRV_WRN("setting n_batch = n_ubatch = %d to avoid assertion failure\n", params.n_ubatch);
-            params.n_batch = params.n_ubatch;
-        }
-
         if (params.n_parallel < 0) {
             SRV_TRC("%s", "n_parallel is set to auto, using n_parallel = 4 and kv_unified = true\n");
 
@@ -145,6 +136,24 @@ static bool server_prepare_params(common_params & params, server_role_type role_
         params.n_ctx = params.n_parallel * params.kv_unified_per_slot;
         SRV_INF("--kv-unified-per-slot: sizing KV pool to n_parallel * kv_unified_per_slot = %d * %d = %d\n", params.n_parallel,
                 params.kv_unified_per_slot, params.n_ctx);
+    }
+}
+
+// adjust the params for the role; returns false on a configuration error
+static bool server_prepare_params(common_params & params, server_role_type role_type) {
+    if (role_type != SERVER_ROLE_ROUTER) {
+        // validate batch size for embeddings
+        // embeddings require all tokens to be processed in a single ubatch
+        // see https://github.com/ggml-org/llama.cpp/issues/12836
+        if (params.embedding && params.n_batch > params.n_ubatch) {
+            SRV_WRN("embeddings enabled with n_batch (%d) > n_ubatch (%d)\n", params.n_batch, params.n_ubatch);
+            SRV_WRN("setting n_batch = n_ubatch = %d to avoid assertion failure\n", params.n_ubatch);
+            params.n_batch = params.n_ubatch;
+        }
+    }
+
+    if (role_type != SERVER_ROLE_INSTANCE) {
+        server_prepare_slots(params, role_type);
     }
 
     // for consistency between server router mode and single-model mode, we set the same model name as alias
@@ -648,6 +657,11 @@ static int server_run_instance(common_params & params, server_role & role, commo
             return 1;
         }
     }
+
+#ifdef GGML_USE_METAL
+    common_atomic_select_inkling_metal_dflash2(params);
+#endif
+    server_prepare_slots(params, SERVER_ROLE_INSTANCE);
 
     // note: this is guaranteed to out-live ctx_http and tools
     server_mcp mcp_mgr;

@@ -12,16 +12,15 @@ keeping their expert weights in memory.
 
 ## Run Inkling 2 Mini on Apple Silicon
 
-Run Inkling locally on a Mac with Metal. The standard
-profile uses the IQ2_M model and a small DSpark draft model. DSpark proposes
+The memory-budgeted Metal example below uses the IQ2_M model and a small DSpark draft model. DSpark proposes
 tokens and Inkling checks them. With a 14 GiB budget plus 100 MiB for the
 attention cache, this pair generated **105.71 tokens/s** on a 48 GB M4 Max
-in the archive benchmark below.
+in the archive benchmark below. For a fully resident model, see [Run Inkling with DFlash2](#run-inkling-with-dflash2).
 
 ### 1. Build Atomic Engine
 
 You need the Xcode command line tools, CMake and the Hugging Face CLI (`hf`).
-From a fresh checkout:
+From a fresh checkout (use branch `codex/inkling-rtx-spark` for the [PR #105](https://github.com/AtomicBot-ai/atomic-engine/pull/105) preview):
 
 ```sh
 git clone --branch engine-development https://github.com/AtomicBot-ai/atomic-engine.git
@@ -90,6 +89,55 @@ host process.
 ```
 
 </details>
+
+## Run Inkling with DFlash2
+
+On Apple Silicon, pass the Inkling target and DFlash2 draft GGUFs to the Metal server. The
+example uses the fully resident AD-Q4_K target and a BF16 draft. To prepare those files from
+the repository root, install the converter's Python dependencies in your virtual environment:
+
+```sh
+python -m pip install -r requirements/requirements-convert_hf_to_gguf.txt
+hf download AtomicChat/Inkling-2-Mini-GGUF Inkling-2-Mini-AD-Q4_K.gguf --local-dir .work/models
+hf download incoai/Inkling-2-Mini-DFlash2 config.json model.safetensors \
+  --revision 4f9088ea --local-dir .work/dflash2-source
+hf download thinkingmachines/Inkling-2-Mini config.json tokenizer.json tokenizer_config.json \
+  --local-dir .work/inkling-tokenizer
+python convert_hf_to_gguf.py .work/dflash2-source --target-model-dir .work/inkling-tokenizer \
+  --outtype bf16 --outfile .work/models/inkling-dflash2-bf16.gguf
+```
+
+```sh
+./build-metal/bin/llama-server -c 4096 \
+  -m .work/models/Inkling-2-Mini-AD-Q4_K.gguf \
+  -md .work/models/inkling-dflash2-bf16.gguf
+```
+
+The server detects the DFlash2 selector from its GGUF. With automatic parallelism it selects
+one slot for this pair. At positive temperature the draft samples from its full eight-position
+block and the target verifies up to **four proposals** by rejection sampling. Look for
+`Metal DFlash2 uses eight draft positions for four proposals` in the startup log.
+
+An explicit proposal count, greedy draft sampling or a multi-slot configuration takes precedence.
+For the previous Metal defaults, set `LLAMA_EXPERIMENTAL_METAL_DFLASH2_NATIVE_BLOCK=0`.
+The budgeted DSpark example above uses its own draft and settings.
+
+On a 48 GB M4 Max, the automatic profile generated **50.82 tokens/s on Lunch and
+59.09 on Sky**, or **54.94 tokens/s** pooled. The previous explicit fast profile
+measured 54.41 tokens/s pooled in the same run. Both produced identical chat
+responses and proposal counts for each prompt at seeds 42 and 43. These 4K-context
+figures use a 192-token output limit and exclude the warm-up.
+
+### CUDA profiles
+
+The qualified Windows ARM64 RTX Spark profile uses the same four-proposal DFlash2 policy under
+its shared memory budget. The Linux Ada profile supports single-slot Inkling DFlash2 with
+`--spec-type draft-dflash2 -np 1`. On a GeForce RTX 4070 Laptop with 8 GiB, the measured setup
+kept MoE experts on the CPU with `--cpu-moe --no-op-offload` and offloaded the draft to CUDA.
+Across Lunch and Sky the change from seven proposals to the combined defaults raised Spark
+decode throughput from 55.07 to 58.40 tokens/s and the laptop from 13.00 to 15.54. Upstream
+target-only decoding on that laptop reached 19.34 tokens/s with the same CPU expert placement.
+[Measurements and hardware configurations](docs/atomic-engine-inkling-dflash2-defaults.json)
 
 ## Inkling 2 Mini benchmarks
 

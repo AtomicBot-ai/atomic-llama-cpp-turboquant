@@ -10,6 +10,7 @@
 #include <mutex>
 #include <thread>
 #include <exception>
+#include <stdexcept>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

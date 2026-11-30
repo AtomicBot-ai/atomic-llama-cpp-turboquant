@@ -1,11 +1,19 @@
 #include "models.h"
 
 #include "llama-impl.h"
+#include "llama-atomic.h"
+#include "llama-inkling-cuda-profile.h"
+
+#include <cstdlib>
+#include <cstring>
 
 void llama_model_dflash::load_tensors_dflash2() {
     LLAMA_LOAD_LOCALS;
 
     const int64_t rank = hparams.dflash_selector_rank;
+    if (hparams.n_vocab_unpadded && hparams.n_vocab_unpadded != vocab.n_tokens()) {
+        throw std::runtime_error("DFlash2 unpadded vocabulary differs from tokenizer size");
+    }
     if (rank <= 0 || hparams.dflash_block_size <= 0 || hparams.dflash_selector_top_k <= 0 ||
             hparams.dflash_conv_kernel_size <= 0 || hparams.dflash_conv_group_size <= 0) {
         throw std::runtime_error("DFlash2 model is missing conv/selector metadata");
@@ -66,6 +74,40 @@ ggml_tensor * llama_model_dflash::build_dflash2_conv(
 
     GGML_ASSERT(n_blocks > 0 && n_tokens % n_blocks == 0);
     GGML_ASSERT(dynamic && base && side >= 0 && side < 2);
+
+#if defined(__linux__) || (defined(_WIN32) && (defined(_M_ARM64) || defined(__aarch64__)))
+    static const bool hold_conv = [] {
+        const char * mode = std::getenv("LLAMA_EXPERIMENTAL_SPARK_DFLASH2_HOLD_CONV");
+        return !mode || std::strcmp(mode, "1") == 0;
+    }();
+    if (hold_conv && n_tokens == 8 && n_blocks == 1 && group_size == 16 && kernel_size == 2 &&
+            g.model.dflash_selector_hidden && g.model.devices.size() == 1 && g.cparams.ctx_other) {
+        const auto dev = g.model.dev_output();
+        const auto * target = llama_get_model(g.cparams.ctx_other);
+#ifdef __linux__
+        const bool eligible = target->arch == LLM_ARCH_INKLING2_LOOP && !target->memory_contract &&
+                target->dev_output() == dev && llama_inkling_ada_device(dev) && base->buffer &&
+                ggml_backend_buft_get_device(ggml_backend_buffer_get_type(base->buffer)) == dev;
+        const char * factory = "ggml_backend_cuda_inkling_hold_conv_v1";
+#else
+        const bool eligible = llama_atomic_spark_nvfp4_target(target);
+        const char * factory = "ggml_backend_cuda_spark_dflash_hold_conv_v1";
+#endif
+        using make_conv = ggml_tensor * (*)(ggml_context *, ggml_tensor *, ggml_tensor *, ggml_tensor *, int);
+        const auto make = eligible ? reinterpret_cast<make_conv>(ggml_backend_reg_get_proc_address(
+                ggml_backend_dev_backend_reg(dev), factory)) : nullptr;
+        for (int i = 0; make && i < ggml_backend_sched_get_n_backends(g.sched); ++i) {
+            const auto backend = ggml_backend_sched_get_backend(g.sched, i);
+            if (ggml_backend_get_device(backend) == dev) {
+                if (auto * fused = make(g.ctx0, hidden, dynamic, base, side)) {
+                    ggml_backend_sched_set_tensor_backend(g.sched, fused, backend);
+                    return fused;
+                }
+                break;
+            }
+        }
+    }
+#endif
 
     const int64_t block_size = n_tokens / n_blocks;
     ggml_context * ctx0 = g.ctx0;
@@ -177,6 +219,11 @@ static void build_dflash2_selector(llm_graph_context & g, const llama_model & mo
         }
         ggml_tensor * unary_bcast = ggml_reshape_4d(ctx0, unary_run, top_k, 1, n_pos, n_blocks);
         score = ggml_add(ctx0, score, ggml_repeat(ctx0, unary_bcast, score));
+
+        if (hparams.dflash_post_softcap && hparams.f_final_logit_softcapping > 0.0f) {
+            const float cap = hparams.f_final_logit_softcapping;
+            score = ggml_scale(ctx0, ggml_tanh(ctx0, ggml_scale(ctx0, score, 1.0f / cap)), cap);
+        }
 
         ggml_tensor * row = ggml_concat(ctx0,
                 ggml_cast(ctx0, cand_run, GGML_TYPE_F32),

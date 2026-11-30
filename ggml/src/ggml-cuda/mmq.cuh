@@ -1084,6 +1084,12 @@ static __global__ void mul_mat_q(
         // Row tiles innermost for MoE, see launch_mul_mat_q.
         const int jt = ids_dst ? blockIdx.y : blockIdx.x;
         const int it = ids_dst ? blockIdx.x : blockIdx.y;
+#elif defined(_WIN32) && (defined(_M_ARM64) || defined(__aarch64__)) && !defined(GGML_USE_MUSA)
+        // The private GB10 full-tile launch assigns adjacent CTAs to the same expert.
+        constexpr bool expert_major = force_tiling && type == GGML_TYPE_NVFP4 && J == 8 &&
+                                      prec_src1 == GGML_PREC_Q4 && !has_fusion && !fallback;
+        const int jt = expert_major ? blockIdx.y : blockIdx.x;
+        const int it = expert_major ? blockIdx.x : blockIdx.y;
 #else
         const int jt = blockIdx.x;
         const int it = blockIdx.y;
@@ -1546,10 +1552,25 @@ static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & a
         (tiles_efficiency_percent >= 90 || ntiles_dst >= 2*stream_k_blocks ||
          k_chunks <= config.occupancy * tiles_nwaves);
 
-    if (force_tiling) {
-        GGML_ASSERT(nti <= 65535);
+    bool spark_expert_major = false;
+#if defined(_WIN32) && (defined(_M_ARM64) || defined(__aarch64__)) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+    if constexpr (type == GGML_TYPE_NVFP4 && J == 8 && prec_src1 == GGML_PREC_Q4 && !has_fusion && !fallback) {
+        if (cc == GGML_CUDA_CC_GB10 && args.ids_dst && args.nchannels_x == 128 &&
+            ((args.ncols_dst == 40 && args.ntj == 133) || (args.ncols_dst == 64 && args.ntj == 136)) && ntzw == 1 && tiles_efficiency_percent >= 90) {
+            static const bool enabled = [] {
+                const char * value = std::getenv("LLAMA_EXPERIMENTAL_SPARK_EXPERT_MAJOR");
+                return !value || std::strcmp(value, "1") == 0;
+            }();
+            spark_expert_major = enabled;
+        }
+    }
+#endif
+
+    if (force_tiling || spark_expert_major) {
+        const dim3 grid = spark_expert_major ? dim3(nti, args.ntj, ntzw) : block_nums_xy_tiling;
+        GGML_ASSERT(grid.y <= 65535);
         CUDA_SET_SHARED_MEMORY_LIMIT((mul_mat_q<type, J, fallback, prec_src1, has_fusion, true>), nbytes_shared);
-        mul_mat_q<type, J, fallback, prec_src1, has_fusion, true><<<block_nums_xy_tiling, block_dims, nbytes_shared, stream>>>
+        mul_mat_q<type, J, fallback, prec_src1, has_fusion, true><<<grid, block_dims, nbytes_shared, stream>>>
             (args.x, (const char *) args.fusion.gate, args.y, args.ids_dst, args.tile_spec, args.dst, nullptr,
              args.y_scale, args.fusion.glu_op, args.fusion.glu_limit, (const float *) args.fusion.x_scale, (const float *) args.fusion.gate_scale,
              blocks_per_ne00_fd, args.nrows_x, args.ncols_dst, args.stride_row_x, args.ncols_y, args.nrows_dst,

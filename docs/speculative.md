@@ -102,6 +102,14 @@ llama-server -m target.gguf -md DFlash2.gguf \
 With `--spec-draft-sampling probabilistic`, the draft samples the path at the request's temperature
 and the target verifies it by rejection sampling.
 
+On a single Metal GPU, an unmanaged Inkling 2 Mini target with the eight-position, top-16
+DFlash2 selector defaults to four proposals and probabilistic draft sampling. With automatic
+server parallelism this profile uses one slot. The selector evaluates the whole trained
+block and the target verifies up to four proposals. Explicit parallelism above one, greedy
+draft sampling, other proposal widths, adaptive depth and undersized batches retain their
+normal behavior. Set `LLAMA_EXPERIMENTAL_METAL_DFLASH2_NATIVE_BLOCK=0` to disable the
+automatic profile and full-block evaluation. [Run instructions](../README.md#run-inkling-with-dflash2)
+
 See:
 
 - #27816, #30663

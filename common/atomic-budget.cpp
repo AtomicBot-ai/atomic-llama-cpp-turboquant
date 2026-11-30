@@ -2,6 +2,7 @@
 #include "log.h"
 #include "../src/llama-atomic.h"
 #include "../src/llama-qwen35-metal-profile.h"
+#include "../src/llama-inkling-cuda-profile.h"
 #include "ggml-cpp.h"
 #include "gguf.h"
 
@@ -355,16 +356,102 @@ bool common_atomic_dflash2_enabled(const common_params & params) {
     return params.engine_qwen35_layers || (enabled && std::strcmp(enabled, "1") == 0);
 }
 
-bool common_atomic_inkling_dspark_enabled(const common_params & params) {
+static bool inkling_budget_profile(const common_params & params, common_speculative_type selected) {
     const auto & types = params.speculative.types;
     const auto & draft = params.speculative.draft;
     return params.engine_budget && !params.engine_ram_budget && !params.engine_vram_budget &&
            !params.engine_memory_auto && !params.engine_prefill_window &&
            params.slot_save_path.empty() && params.n_parallel == 1 &&
-           std::count(types.begin(), types.end(), COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK) == 1 &&
-           std::all_of(types.begin(), types.end(), [](common_speculative_type type) {
-               return type == COMMON_SPECULATIVE_TYPE_NONE || type == COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK;
+           std::count(types.begin(), types.end(), selected) == 1 &&
+           std::all_of(types.begin(), types.end(), [selected](common_speculative_type type) {
+               return type == COMMON_SPECULATIVE_TYPE_NONE || type == selected;
            }) &&
            params.speculative.has_dft() && !params.speculative.has_synth() &&
            draft.n_max > 0 && draft.n_max < 8 && draft.n_max < params.n_ubatch && draft.p_min == 0.0f;
+}
+
+bool common_atomic_inkling_dspark_enabled(const common_params & params) {
+    return inkling_budget_profile(params, COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK);
+}
+
+#ifdef GGML_USE_METAL
+void common_atomic_select_inkling_metal_dflash2(common_params & p) {
+    auto & spec = p.speculative;
+    auto & draft = spec.draft;
+    const char * mode = std::getenv("LLAMA_EXPERIMENTAL_METAL_DFLASH2_NATIVE_BLOCK");
+    if ((mode && std::strcmp(mode, "1") != 0) || (p.n_parallel != 1 && p.n_parallel != -1) ||
+            common_atomic_budget_enabled(p) || p.engine_memory_auto || spec.has_synth() ||
+            p.model.path.empty() || draft.mparams.path.empty() || p.n_gpu_layers == 0 || draft.n_gpu_layers == 0 ||
+            draft.atomic_adaptive_dflash || draft.p_min != 0.0f || draft.n_min > 4 ||
+            (draft.n_max_explicit && draft.n_max != 4) || (draft.sampling_explicit && !draft.probabilistic) ||
+            p.n_batch < 8 || p.n_ubatch < 8 || (draft.n_ubatch && draft.n_ubatch < 8)) {
+        return;
+    }
+    // A local -md file is classified as draft-dflash until its selector head is loaded.
+    int family_count = 0;
+    for (const auto type : spec.types) {
+        if (type == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH || type == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2) {
+            ++family_count;
+        } else if (type != COMMON_SPECULATIVE_TYPE_NONE) {
+            return;
+        }
+    }
+    if (family_count != 1) {
+        return;
+    }
+    const auto dev = p.devices.empty() ? ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU) : p.devices.front();
+    if (!dev || p.devices.size() > 2 || std::strcmp(ggml_backend_reg_name(ggml_backend_dev_backend_reg(dev)), "MTL") ||
+            (!draft.devices.empty() && (draft.devices.size() > 2 || draft.devices.front() != dev))) {
+        return;
+    }
+    gguf_context_ptr target(gguf_init_from_file(p.model.path.c_str(), {true, nullptr}));
+    if (!target || !metadata_string(target.get(), "general.architecture", "inkling2_loop")) {
+        return;
+    }
+    gguf_context_ptr head(gguf_init_from_file(draft.mparams.path.c_str(), {true, nullptr}));
+    if (!head || !metadata_string(head.get(), "general.architecture", "dflash") ||
+            !metadata_u32(head.get(), "dflash.block_size", 8) || !metadata_u32(head.get(), "dflash.selector_top_k", 16) ||
+            gguf_find_tensor(head.get(), "selector_hidden.weight") < 0 || gguf_find_tensor(head.get(), "markov_w1.weight") >= 0) {
+        return;
+    }
+
+    p.n_parallel = 1;
+    draft.inkling_metal_native_block = true;
+    draft.n_max = 4;
+    draft.probabilistic = true;
+}
+#endif
+
+bool common_atomic_ada_dflash2_enabled(const common_params & p) {
+#ifdef __linux__
+    const auto & spec = p.speculative;
+    if (!common_atomic_budget_enabled(p) && p.n_parallel == 1 &&
+            p.n_gpu_layers != 0 && spec.draft.n_gpu_layers != 0 && !p.model.path.empty() &&
+            !spec.draft.mparams.path.empty() && !spec.has_synth() &&
+            std::count(spec.types.begin(), spec.types.end(), COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2) == 1 &&
+            std::all_of(spec.types.begin(), spec.types.end(), [](common_speculative_type type) {
+                return type == COMMON_SPECULATIVE_TYPE_NONE || type == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2;
+            })) {
+        const auto device = p.devices.empty() ? ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU) : p.devices.front();
+        if (p.devices.size() <= 2 && llama_inkling_ada_device(device) &&
+                (spec.draft.devices.empty() || (spec.draft.devices.size() <= 2 && spec.draft.devices.front() == device))) {
+            gguf_context_ptr target(gguf_init_from_file(p.model.path.c_str(), {true, nullptr}));
+            if (target && metadata_string(target.get(), "general.architecture", "inkling2_loop")) {
+                gguf_context_ptr draft(gguf_init_from_file(spec.draft.mparams.path.c_str(), {true, nullptr}));
+                return draft && metadata_string(draft.get(), "general.architecture", "dflash") &&
+                        metadata_u32(draft.get(), "dflash.block_size", 8) &&
+                        metadata_u32(draft.get(), "dflash.selector_top_k", 16);
+            }
+        }
+    }
+#else
+    (void) p;
+#endif
+    return false;
+}
+
+bool common_atomic_spark_dflash2_enabled(const common_params & params) {
+    if (!inkling_budget_profile(params, COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2)) { return false; }
+    const char * mode = std::getenv("LLAMA_EXPERIMENTAL_SPARK_DFLASH2");
+    return mode && std::strcmp(mode, "1") == 0;
 }

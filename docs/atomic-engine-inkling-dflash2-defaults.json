@@ -1,0 +1,551 @@
+{
+  "source": {
+    "base": "4f04fe47af38acded0e00342e8bf2f5041647af6",
+    "cuda_candidate": "23cd0f0149a4ca336c585784960c1a675243bdbd",
+    "metal_opt_in": "8085a7ef0057d5bf503a63842659b6c679ad2986"
+  },
+  "method": {
+    "fixtures": "atomic-engine-inkling-rtx-spark-chat.json, requests[0] (Lunch) and requests[1] (Sky)",
+    "decode_updates_s": "sum(predicted_n - 1) / sum(predicted_ms / 1000)",
+    "request": {
+      "temperature": 1.0,
+      "max_tokens": 192,
+      "cache_prompt": false
+    },
+    "seeds": [
+      42,
+      43
+    ],
+    "warmup": "Lunch seed 44 excluded after each fresh server start"
+  },
+  "metal": {
+    "hardware": "Apple M4 Max, 48 GB, MTL0",
+    "target": "Inkling-2-Mini-AD-Q4_K.gguf",
+    "binary_and_model_sha256": {
+      "Inkling-2-Mini-AD-Q4_K.gguf": "2bfc233e10925297cc79dffce5d9be4f2a2b43e499ea6a1bf03b9242867dce9e",
+      "dspark-Inkling-2-Mini-Q8_0-folded-final.gguf": "cef17374e7cd78e932be22748f718ce0a87995ace48ab4e3fd219f7a23811a38",
+      "server-before": "62c4cbc7a572a223cbd503504b4caa00c1d769591d9c0eebf6379c77164d7dd2",
+      "server-after": "239c67148d5eee5a8467d1bb31f5e7cae387baf491c96970343b0386f06dc522",
+      "server-final": "8918b6b11c8c7cd66d05b79f2a617bac6f42539df02916cc988702415f25dd8d"
+    },
+    "build": "Release, static llama-server with embedded Metal library; same compiler and CMake cache for both source snapshots",
+    "template_sha256": "a04653367fbabaf38e91c426b8572ec18b1342dee6675caa8ce9564b6877da94",
+    "common_args": "--device MTL0 -ngl all -ngld all -c 4096 -b 1000 -ub 64 -np 1 -t 8 -tb 8 -fit off -fa on -ctk q4_0 -ctv q4_0 -ctkd q4_0 -ctvd q4_0 --cache-ram 0 --ctx-checkpoints 0 --no-warmup --metrics --spec-draft-n-ubatch 32",
+    "order": "base 42, candidate 42, candidate 43, base 43, sequential; the final opt-in was measured in a second run with the same order",
+    "profiles": {
+      "plain": {
+        "draft": null,
+        "max_proposals": 0,
+        "draft_sampler": null,
+        "before": {
+          "lunch": {
+            "decode_updates_s": 33.6544,
+            "accepted": 0,
+            "proposed": 0,
+            "wall_s": 11.4853,
+            "visible": 2
+          },
+          "sky": {
+            "decode_updates_s": 33.5401,
+            "accepted": 0,
+            "proposed": 0,
+            "wall_s": 11.799,
+            "visible": 1
+          },
+          "both": {
+            "decode_updates_s": 33.5964,
+            "accepted": 0,
+            "proposed": 0,
+            "wall_s": 23.2844,
+            "visible": 3
+          }
+        },
+        "after": {
+          "lunch": {
+            "decode_updates_s": 33.6193,
+            "accepted": 0,
+            "proposed": 0,
+            "wall_s": 11.4975,
+            "visible": 2
+          },
+          "sky": {
+            "decode_updates_s": 33.4126,
+            "accepted": 0,
+            "proposed": 0,
+            "wall_s": 11.847,
+            "visible": 1
+          },
+          "both": {
+            "decode_updates_s": 33.5142,
+            "accepted": 0,
+            "proposed": 0,
+            "wall_s": 23.3444,
+            "visible": 3
+          }
+        },
+        "paired_matches": 4,
+        "total_pairs": 4,
+        "change_percent": -0.24,
+        "pairs": [
+          {
+            "case": "lunch",
+            "seed": 42,
+            "equal_message_finish_and_counts": true,
+            "base_ms": 5358.658,
+            "candidate_ms": 5382.415,
+            "base_emitted": 182,
+            "candidate_emitted": 182
+          },
+          {
+            "case": "sky",
+            "seed": 42,
+            "equal_message_finish_and_counts": true,
+            "base_ms": 5666.007,
+            "candidate_ms": 5713.013,
+            "base_emitted": 192,
+            "candidate_emitted": 192
+          },
+          {
+            "case": "lunch",
+            "seed": 43,
+            "equal_message_finish_and_counts": true,
+            "base_ms": 5694.886,
+            "candidate_ms": 5682.664,
+            "base_emitted": 192,
+            "candidate_emitted": 192
+          },
+          {
+            "case": "sky",
+            "seed": 43,
+            "equal_message_finish_and_counts": true,
+            "base_ms": 5723.361,
+            "candidate_ms": 5719.808,
+            "base_emitted": 192,
+            "candidate_emitted": 192
+          }
+        ]
+      },
+      "dspark": {
+        "draft": "dspark-Inkling-2-Mini-Q8_0-folded-final.gguf",
+        "max_proposals": 3,
+        "draft_sampler": "greedy",
+        "before": {
+          "lunch": {
+            "decode_updates_s": 41.2154,
+            "accepted": 178,
+            "proposed": 453,
+            "wall_s": 8.4298,
+            "visible": 2
+          },
+          "sky": {
+            "decode_updates_s": 40.8243,
+            "accepted": 206,
+            "proposed": 524,
+            "wall_s": 9.8253,
+            "visible": 2
+          },
+          "both": {
+            "decode_updates_s": 41.0044,
+            "accepted": 384,
+            "proposed": 977,
+            "wall_s": 18.255,
+            "visible": 4
+          }
+        },
+        "after": {
+          "lunch": {
+            "decode_updates_s": 41.0957,
+            "accepted": 178,
+            "proposed": 453,
+            "wall_s": 8.4478,
+            "visible": 2
+          },
+          "sky": {
+            "decode_updates_s": 40.846,
+            "accepted": 206,
+            "proposed": 524,
+            "wall_s": 9.7721,
+            "visible": 2
+          },
+          "both": {
+            "decode_updates_s": 40.9612,
+            "accepted": 384,
+            "proposed": 977,
+            "wall_s": 18.2199,
+            "visible": 4
+          }
+        },
+        "paired_matches": 4,
+        "total_pairs": 4,
+        "change_percent": -0.11,
+        "pairs": [
+          {
+            "case": "lunch",
+            "seed": 42,
+            "equal_message_finish_and_counts": true,
+            "base_ms": 4539.923,
+            "candidate_ms": 4530.401,
+            "base_emitted": 182,
+            "candidate_emitted": 182
+          },
+          {
+            "case": "sky",
+            "seed": 42,
+            "equal_message_finish_and_counts": true,
+            "base_ms": 4528.241,
+            "candidate_ms": 4549.342,
+            "base_emitted": 192,
+            "candidate_emitted": 192
+          },
+          {
+            "case": "lunch",
+            "seed": 43,
+            "equal_message_finish_and_counts": true,
+            "base_ms": 3442.538,
+            "candidate_ms": 3475.299,
+            "base_emitted": 149,
+            "candidate_emitted": 149
+          },
+          {
+            "case": "sky",
+            "seed": 43,
+            "equal_message_finish_and_counts": true,
+            "base_ms": 4828.92,
+            "candidate_ms": 4802.863,
+            "base_emitted": 192,
+            "candidate_emitted": 192
+          }
+        ]
+      },
+      "dflash2": {
+        "draft": "inkling-dflash2-bf16.gguf",
+        "max_proposals": 4,
+        "draft_sampler": "probabilistic",
+        "before": {
+          "lunch": {
+            "decode_updates_s": 44.4447,
+            "accepted": 183,
+            "proposed": 491,
+            "wall_s": 7.3001,
+            "visible": 2
+          },
+          "sky": {
+            "decode_updates_s": 51.7609,
+            "accepted": 242,
+            "proposed": 507,
+            "wall_s": 7.5249,
+            "visible": 2
+          },
+          "both": {
+            "decode_updates_s": 48.1675,
+            "accepted": 425,
+            "proposed": 998,
+            "wall_s": 14.825,
+            "visible": 4
+          }
+        },
+        "after": {
+          "lunch": {
+            "decode_updates_s": 43.9917,
+            "accepted": 183,
+            "proposed": 491,
+            "wall_s": 7.3708,
+            "visible": 2
+          },
+          "sky": {
+            "decode_updates_s": 51.7496,
+            "accepted": 242,
+            "proposed": 507,
+            "wall_s": 7.5359,
+            "visible": 2
+          },
+          "both": {
+            "decode_updates_s": 47.9198,
+            "accepted": 425,
+            "proposed": 998,
+            "wall_s": 14.9067,
+            "visible": 4
+          }
+        },
+        "paired_matches": 4,
+        "total_pairs": 4,
+        "change_percent": -0.51,
+        "pairs": [
+          {
+            "case": "lunch",
+            "seed": 42,
+            "equal_message_finish_and_counts": true,
+            "base_ms": 4067.591,
+            "candidate_ms": 4142.517,
+            "base_emitted": 192,
+            "candidate_emitted": 192
+          },
+          {
+            "case": "sky",
+            "seed": 42,
+            "equal_message_finish_and_counts": true,
+            "base_ms": 3364.42,
+            "candidate_ms": 3363.913,
+            "base_emitted": 178,
+            "candidate_emitted": 178
+          },
+          {
+            "case": "lunch",
+            "seed": 43,
+            "equal_message_finish_and_counts": true,
+            "base_ms": 2794.871,
+            "candidate_ms": 2790.611,
+            "base_emitted": 115,
+            "candidate_emitted": 115
+          },
+          {
+            "case": "sky",
+            "seed": 43,
+            "equal_message_finish_and_counts": true,
+            "base_ms": 3745.189,
+            "candidate_ms": 3747.253,
+            "base_emitted": 192,
+            "candidate_emitted": 192
+          }
+        ]
+      }
+    },
+    "dflash2_opt_in": {
+      "environment": "LLAMA_EXPERIMENTAL_METAL_DFLASH2_NATIVE_BLOCK=1",
+      "draft": "inkling-dflash2-bf16.gguf",
+      "max_proposals": 4,
+      "draft_sampler": "probabilistic",
+      "before": {
+        "lunch": {
+          "decode_updates_s": 43.9999,
+          "accepted": 183,
+          "proposed": 491,
+          "wall_s": 7.3733,
+          "visible": 2
+        },
+        "sky": {
+          "decode_updates_s": 51.0146,
+          "accepted": 242,
+          "proposed": 507,
+          "wall_s": 7.6397,
+          "visible": 2
+        },
+        "both": {
+          "decode_updates_s": 47.5771,
+          "accepted": 425,
+          "proposed": 998,
+          "wall_s": 15.013,
+          "visible": 4
+        }
+      },
+      "after": {
+        "lunch": {
+          "decode_updates_s": 50.09,
+          "accepted": 209,
+          "proposed": 447,
+          "wall_s": 6.8307,
+          "visible": 2
+        },
+        "sky": {
+          "decode_updates_s": 59.3352,
+          "accepted": 260,
+          "proposed": 443,
+          "wall_s": 6.6519,
+          "visible": 2
+        },
+        "both": {
+          "decode_updates_s": 54.6567,
+          "accepted": 469,
+          "proposed": 890,
+          "wall_s": 13.4826,
+          "visible": 4
+        }
+      },
+      "change_percent": {
+        "lunch": 13.84,
+        "sky": 16.31,
+        "both": 14.88
+      },
+      "final_opt_out_parity": "Both seed-42 messages, finish reasons and all counts matched the original PR with the setting omitted.",
+      "prototype_vs_final_parity": "All four final samples matched the exploratory eight-position implementation in message, finish reason, offered, accepted and generated token counts.",
+      "pairs": [
+        {
+          "case": "lunch",
+          "seed": 42,
+          "base_decode_updates_s": 46.7053,
+          "opt_in_decode_updates_s": 49.8897,
+          "base_emitted": 192,
+          "opt_in_emitted": 192
+        },
+        {
+          "case": "sky",
+          "seed": 42,
+          "base_decode_updates_s": 51.7821,
+          "opt_in_decode_updates_s": 57.5279,
+          "base_emitted": 178,
+          "opt_in_emitted": 192
+        },
+        {
+          "case": "lunch",
+          "seed": 43,
+          "base_decode_updates_s": 40.1076,
+          "opt_in_decode_updates_s": 50.3894,
+          "base_emitted": 115,
+          "opt_in_emitted": 130
+        },
+        {
+          "case": "sky",
+          "seed": 43,
+          "base_decode_updates_s": 50.3234,
+          "opt_in_decode_updates_s": 61.3933,
+          "base_emitted": 192,
+          "opt_in_emitted": 180
+        }
+      ]
+    },
+    "dflash2_sha256": "0dde9db3881f6874d45f0d48b75545e00ee69776ffffe0b479cacce529e3c230",
+    "automatic_profile": {
+      "reference": "bd76b7ddd, previous explicit four-proposal probabilistic Metal profile",
+      "default_server_sha256": "58b8ba7a13131a8401b515dba0e5e8e4ff37d82d3575e6dea5c958a2fc65c764",
+      "protocol": "Manual seed 42, automatic seed 42, automatic seed 43, manual seed 43. Lunch and Sky at temperature 1, 192-token limit. One excluded Lunch warm-up per process. The automatic arm omitted the feature environment variable, device, layer placement, parallelism, speculative type, draft width, draft sampling and draft microbatch options. Both arms used the same models, target batch configuration and KV cache types.",
+      "per_case": {
+        "lunch": {
+          "previous_explicit": 50.5209,
+          "automatic": 50.8182
+        },
+        "sky": {
+          "previous_explicit": 58.2924,
+          "automatic": 59.0859
+        },
+        "both": {
+          "previous_explicit": 54.4107,
+          "automatic": 54.9406
+        }
+      },
+      "pairs": [
+        {
+          "case": "lunch",
+          "seed": 42,
+          "generated": 192,
+          "offered": 267,
+          "accepted": 124,
+          "finish": "length",
+          "message_sha256": "39014ea9ef26b7890f8e4245cc5603c34cb0311589beca105cd042f03af6aa2f",
+          "manual_decode_ms": 3804.59,
+          "default_decode_ms": 3769.873
+        },
+        {
+          "case": "sky",
+          "seed": 42,
+          "generated": 192,
+          "offered": 235,
+          "accepted": 132,
+          "finish": "length",
+          "message_sha256": "6c2961ebb49eaeb2ed0b0e1a8bba4e343301d4f281b2319c88c0cf8a1df806c0",
+          "manual_decode_ms": 3415.487,
+          "default_decode_ms": 3322.472
+        },
+        {
+          "case": "lunch",
+          "seed": 43,
+          "generated": 130,
+          "offered": 180,
+          "accepted": 85,
+          "finish": "stop",
+          "message_sha256": "e17d7758b6005a1d1cc10bf78984031420323210b488c1e3a5b5256cb008cf69",
+          "manual_decode_ms": 2529.428,
+          "default_decode_ms": 2527.083
+        },
+        {
+          "case": "sky",
+          "seed": 43,
+          "generated": 180,
+          "offered": 208,
+          "accepted": 128,
+          "finish": "stop",
+          "message_sha256": "3a44839bfc642d4dbb1e9fb6331663956c914997b6a5b9111cad0b4c3e116fad",
+          "manual_decode_ms": 2931.828,
+          "default_decode_ms": 2939.599
+        }
+      ],
+      "startup_checks": {
+        "minimal": {
+          "slots": 1,
+          "native_four": true
+        },
+        "override": {
+          "slots": 1,
+          "native_four": false
+        },
+        "disable": {
+          "slots": 1,
+          "native_four": false
+        },
+        "slots": {
+          "slots": 2,
+          "native_four": false
+        },
+        "dspark": {
+          "slots": 1,
+          "native_four": false
+        }
+      },
+      "startup_configurations": {
+        "minimal": "Only target and draft GGUFs, 4096 context and HTTP binding. A short completion also ran.",
+        "override": "Explicit width 2 and greedy draft sampling",
+        "disable": "Feature environment variable set to 0, one slot",
+        "slots": "Explicit two slots",
+        "dspark": "DSpark GGUF with one slot"
+      }
+    }
+  },
+  "cuda": {
+    "Spark": {
+      "comparison": "PR 105 seven-proposal stochastic profile vs combined four-proposal defaults",
+      "qualification": "The Spark measurements precede the Linux Ada port.",
+      "by_case": {
+        "lunch": {
+          "stock": 54.874,
+          "combined": 57.772
+        },
+        "sky": {
+          "stock": 55.241,
+          "combined": 58.767
+        }
+      },
+      "both": {
+        "stock": 55.075,
+        "combined": 58.397
+      },
+      "change_percent": 6.03
+    },
+    "RTX 4070 Laptop": {
+      "comparison": "PR 105 seven-proposal stochastic profile vs combined four-proposal defaults",
+      "qualification": "Both RTX arms use CPU experts and disable host op offload.",
+      "by_case": {
+        "lunch": {
+          "stock": 12.466,
+          "combined": 14.779
+        },
+        "sky": {
+          "stock": 13.506,
+          "combined": 16.101
+        }
+      },
+      "both": {
+        "stock": 12.997,
+        "combined": 15.539
+      },
+      "change_percent": 19.56
+    }
+  },
+  "upstream_rtx_reference": {
+    "upstream": "15fcfc7357f8de73671d39e7d8c594e1beb3052d",
+    "target": "inkling-2-mini-q4_k-nvfp4.gguf",
+    "placement": "--cpu-moe --no-op-offload, all other layers and draft on GPU",
+    "plain_decode_updates_s": 19.3373,
+    "dspark_four_probabilistic_updates_s": 14.3645,
+    "dspark_three_greedy_updates_s": 14.5403,
+    "dflash2_four_probabilistic_updates_s": 5.739
+  }
+}

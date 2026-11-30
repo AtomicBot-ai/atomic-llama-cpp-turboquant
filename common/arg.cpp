@@ -1,4 +1,5 @@
 #include "arg.h"
+#include "atomic-budget.h"
 
 #include "build-info.h"
 #include "chat.h"
@@ -976,6 +977,24 @@ static bool common_params_parse_ex(int argc, char ** argv, common_params_context
             params.chat_template.c_str(),
             params.use_jinja ? "" : "\nnote: llama.cpp was started without --jinja, we only support commonly used templates"
         ));
+    }
+
+    // Resolve draft geometry before the server sizes its slots and logits buffer.
+#ifdef GGML_USE_METAL
+    if (!skip_model_download) {
+        common_atomic_select_inkling_metal_dflash2(params);
+    }
+#endif
+    params.speculative.draft.inkling_ada_profile = common_atomic_ada_dflash2_enabled(params);
+    if (params.speculative.draft.inkling_ada_profile || common_atomic_spark_dflash2_enabled(params)) {
+        auto & draft = params.speculative.draft;
+        if (!draft.sampling_explicit) {
+            draft.probabilistic = true;
+        }
+        if (!draft.n_max_explicit && draft.probabilistic && !draft.atomic_adaptive_dflash &&
+                draft.n_min <= 4 && params.n_ubatch >= 8 && (!draft.n_ubatch || draft.n_ubatch >= 8)) {
+            draft.n_max = 4;
+        }
     }
 
     // if the preserve_reasoning kwarg was not specified explicitly, enable it by default
@@ -4363,6 +4382,7 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             } else {
                 throw std::invalid_argument("invalid value, must be one of: greedy, probabilistic");
             }
+            params.speculative.draft.sampling_explicit = true;
         }
     ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_DRAFT_SAMPLING"));
     add_opt(common_arg(
