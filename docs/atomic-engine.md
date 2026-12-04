@@ -301,7 +301,7 @@ records the individual requests, accepted proposals, memory peaks and the
 
 Project and upstream base are `31953bcf74ba489a8bbb0c936c5fcf24fcf9485c`.
 The upstream `master` ref was checked and matched. Origin is
-`git@github.com:AtomicBot-ai/atomic-engine.git`; upstream is
+`git@github.com:AtomicBot-ai/atomic-llama-cpp-turboquant.git`; upstream is
 `https://github.com/ggml-org/llama.cpp.git`. Work is on
 `codex/expert-weight-source`; implementation changes are uncommitted. No upstream
 update is mixed into this change. Existing user deletions are preserved.

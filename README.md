@@ -20,10 +20,10 @@ in the archive benchmark below. For a fully resident model, see [Run Inkling wit
 ### 1. Build Atomic Engine
 
 You need the Xcode command line tools, CMake and the Hugging Face CLI (`hf`).
-From a fresh checkout (use branch `codex/inkling-rtx-spark` for the [PR #105](https://github.com/AtomicBot-ai/atomic-engine/pull/105) preview):
+From a fresh checkout (use branch `codex/inkling-rtx-spark` for the [PR #105](https://github.com/AtomicBot-ai/atomic-llama-cpp-turboquant/pull/105) preview):
 
 ```sh
-git clone --branch engine-development https://github.com/AtomicBot-ai/atomic-engine.git
+git clone --branch engine-development https://github.com/AtomicBot-ai/atomic-llama-cpp-turboquant.git
 cd atomic-engine
 cmake -S . -B build-metal \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
