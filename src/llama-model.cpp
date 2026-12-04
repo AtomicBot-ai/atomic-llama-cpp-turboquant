@@ -1754,6 +1754,17 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
         ml.stream_ple = arch == LLM_ARCH_QWEN4EXP && devices.size() == 1 &&
             ((params.memory_budget_size > 0 && std::strcmp(ggml_backend_dev_name(devices.front().dev), "MTL0") == 0) ||
              discrete_streaming);
+        if (ml.stream_ple && !discrete_streaming && n_gpu_layers() > 0) {
+            const char * rows = std::getenv("LLAMA_QWEN4_STREAM_TOKEN_ROWS");
+            if (rows && !std::strcmp(rows, "1")) {
+                const auto * weight = ml.get_weight("token_embd.weight");
+                ml.stream_tok_embd = weight && weight->tensor->type == GGML_TYPE_Q4_0 && ml.get_weight("output.weight");
+                if (ml.stream_tok_embd) {
+                    ml.shared_load_base = reinterpret_cast<decltype(ml.shared_load_base)>(ggml_backend_reg_get_proc_address(
+                        ggml_backend_dev_backend_reg(devices.front().dev), "ggml_backend_metal_buffer_get_host_base"));
+                }
+            }
+        }
         ml.use_mmap = false;
         ml.lazy.mode = LLAMA_LAZY_MODE_OFF;
     }
@@ -2092,7 +2103,7 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
                 const auto & info = expert_source->tensor(item.first);
                 auto * tensor = item.second;
                 if (ml.stream_tok_embd && tensor == tok_embd) {
-                    if (tensor == output || info.type != GGML_TYPE_IQ3_S || info.ne[2] != 1 || info.ne[3] != 1 ||
+                    if (tensor == output || info.type != (discrete_streaming ? GGML_TYPE_IQ3_S : GGML_TYPE_Q4_0) || info.ne[2] != 1 || info.ne[3] != 1 ||
                         info.ne[0] % ggml_blck_size(info.type) ||
                         !std::equal(info.ne.begin(), info.ne.end(), tensor->ne)) {
                         throw std::runtime_error("unsupported streamed token embedding layout");
@@ -2101,7 +2112,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
                     continue;
                 }
                 if (ml.stream_ple && tensor == per_layer_tok_embd) {
-                    if (info.type != GGML_TYPE_IQ4_NL || info.ne[0] % ggml_blck_size(info.type) ||
+                    const bool q4_rows = !discrete_streaming && info.type == GGML_TYPE_Q4_0;
+                    if ((!q4_rows && info.type != GGML_TYPE_IQ4_NL) || info.ne[0] % ggml_blck_size(info.type) ||
                         info.ne[2] != 1 || info.ne[3] != 1 ||
                         !std::equal(info.ne.begin(), info.ne.end(), tensor->ne)) {
                         throw std::runtime_error("unsupported streamed PLE layout");

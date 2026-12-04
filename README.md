@@ -10,8 +10,31 @@ frees cached weights while keeping the session alive. On Apple Silicon, Inkling 
 Mini runs through the same core layers several times, so Atomic Engine prioritizes
 keeping their expert weights in memory.
 
-For the Inkling 2 Mini iPhone prototypes and embedding instructions, see
-[Inkling Chat for iPhone](examples/inkling-ios-chat/README.md).
+## Qwen4 35B-A3B on iPhone
+
+**Qwen4Chat runs locally on an iPhone 14 Pro with a 4 GiB engine budget.**
+The tested model is [AtomicChat IQ2_XS](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-GGUF/blob/408521f14680309bbf5a4dc69dfecbdb156daa29/Qwen4-35B-A3B-AD-IQ2_XS.gguf).
+Allow 24.23 GB of storage for the original GGUF. The app reads selected
+experts and embedding rows on demand. The budget includes a 2 GiB runtime
+reservation. iOS tracks the process footprint separately.
+
+On an iPhone 14 Pro (A16, iOS 27.2.1), a 43-token counting prompt produced
+109 tokens at **2.30 tokens/s** after **13.99 s to first token** with Metal
+greedy selection. Timing starts when the user sends the question after model
+load. This single-turn text example uses a 1,024-token context, Q4_0 KV cache
+and reasoning off. Speed depends on the prompt and device.
+
+[Build Qwen4Chat, download the pinned weights and reproduce the measurements](examples/inkling-ios-chat/README.md#qwen4-35b-a3b-on-iphone-and-simulator).
+Use the mobile branch for these targets. The Mac instructions below use a
+different branch.
+
+- **Qwen4 IQ2_XS** is the iPhone profile. One launch enables grouped prompt
+  processing and selects the appropriate device or simulator execution path.
+- **Qwen4 Q4_K_M Compact** ran in an earlier simulator prototype with a
+  6 GiB budget. **IQ3_S** has no mobile measurement here. Neither is a
+  validated replacement for the IQ2_XS file in Qwen4Chat.
+- **Inkling 2 Mini IQ1_S and IQ2_M** have separate iPhone apps. See the
+  [build and embedding guide](examples/inkling-ios-chat/README.md).
 
 ## Run Inkling 2 Mini on Apple Silicon
 

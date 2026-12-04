@@ -120,6 +120,7 @@ struct llama_model_loader {
     bool stream_experts = false;
     bool stream_ple = false;
     bool stream_tok_embd = false;
+    void * (*shared_load_base)(ggml_backend_buffer_t) = nullptr;
     std::set<std::string> streamed_names;
     llama_ftype ftype;
     llama_fver  fver;

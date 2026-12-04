@@ -1855,7 +1855,11 @@ bool llama_model_loader::load_all_data(
         } else {
             const auto & file = files.at(weight->idx);
 
-            if (ggml_backend_buffer_is_host(cur->buffer)) {
+            // At initial load the model exclusively owns these buffers. A backend
+            // exposing shared storage can receive GGUF bytes directly, avoiding a
+            // second full output matrix in the mobile budget. Private buffers stage.
+            if (ggml_backend_buffer_is_host(cur->buffer) ||
+                    (shared_load_base && !file->has_direct_io() && shared_load_base(cur->buffer))) {
                 file->seek(weight->offs, SEEK_SET);
                 file->read_raw(cur->data, n_size);
                 if (check_tensors) {

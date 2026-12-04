@@ -12,6 +12,8 @@
 #include "ggml-metal-ops.h"
 #include "ggml-metal-tuning.h"
 
+#include <TargetConditionals.h>
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -697,6 +699,18 @@ static ggml_backend_i ggml_backend_metal_i = {
     /* .graph_optimize          = */ ggml_backend_metal_graph_optimize,
 };
 
+static ggml_backend_i ggml_backend_metal_interface() {
+    auto iface = ggml_backend_metal_i;
+#if TARGET_OS_SIMULATOR && TARGET_OS_IOS
+    // Use the synchronous scheduler fallback for simulator shared buffers.
+    const char * sync_readback = std::getenv("GGML_METAL_SIM_SYNC_READBACK");
+    if (sync_readback && std::strcmp(sync_readback, "1") == 0) {
+        iface.get_tensor_async = nullptr;
+    }
+#endif
+    return iface;
+}
+
 static ggml_guid_t ggml_backend_metal_guid(void) {
     static ggml_guid guid = { 0x81, 0xa1, 0x8b, 0x1e, 0x71, 0xec, 0x79, 0xed, 0x2b, 0x85, 0xdc, 0x8a, 0x61, 0x98, 0x30, 0xe6 };
     return &guid;
@@ -716,7 +730,7 @@ ggml_backend_t ggml_backend_metal_init(void) {
 
     *backend = {
         /* .guid      = */ ggml_backend_metal_guid(),
-        /* .interface = */ ggml_backend_metal_i,
+        /* .interface = */ ggml_backend_metal_interface(),
         /* .device    = */ dev,
         /* .context   = */ ctx,
     };
@@ -811,7 +825,7 @@ static ggml_backend_t ggml_backend_metal_device_init_backend(ggml_backend_dev_t 
 
     *backend = {
         /* .guid      = */ ggml_backend_metal_guid(),
-        /* .interface = */ ggml_backend_metal_i,
+        /* .interface = */ ggml_backend_metal_interface(),
         /* .device    = */ dev,
         /* .context   = */ ctx,
     };
