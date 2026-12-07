@@ -1164,6 +1164,14 @@ jobs:
           cmake --build build --config Release -j $(nproc) \
             --target test-decision-json test-decision-request test-decision-calib test-decision-router test-decision-reference test-decision-clef test-laya-convert llama-server llama-laya-cli llama-laya-convert test-laya-backend-precision test-laya-backend-parity
 
+      # the windows-2025 image ships VS 2026 (MSVC STL 14.52), whose yvals_core.h refuses clang < 22
+      # (STL1000); upstream pins LLVM 22.1.8 the same way in server.yml / build-cpu.yml (#32548)
+      - name: Install LLVM (Windows)
+        if: ${{ runner.os == 'Windows' }}
+        run: |
+          choco install llvm --version=22.1.8
+          echo "C:\Program Files\LLVM\bin" >> $env:GITHUB_PATH
+
       # same toolchain as the server.yml Windows job
       - name: Build (Windows)
         if: ${{ runner.os == 'Windows' }}

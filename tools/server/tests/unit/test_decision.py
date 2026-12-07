@@ -24,9 +24,10 @@ CARD = {"schema": "atomic.executor-card/1", "name": "A", "kind": "local"}
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../..")
 
 
-# overrides the conftest fixture: the other presets download models, this module stays offline
+# overrides the conftest fixture of the same name (upstream renamed it from do_something to
+# load_server_presets): the other presets download models, this module stays offline
 @pytest.fixture(scope="module", autouse=True)
-def do_something():
+def load_server_presets():
     yield
 
 
