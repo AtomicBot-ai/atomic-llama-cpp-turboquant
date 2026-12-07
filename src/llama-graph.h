@@ -1121,6 +1121,20 @@ struct llm_graph_amax_src1 {
     ggml_tensor * scale_s; // scale to undo on the matmul result, or nullptr
 };
 
+// TurboQuant helpers for model code that calls build_attn_mha directly instead of build_attn:
+// pre-rotate (and pad) Q when the cached K is turbo, and drop V head padding after attention.
+ggml_tensor * llm_turbo_rotate_q(
+        ggml_context * ctx0,
+        ggml_tensor * q,
+        const ggml_tensor * k,
+        const llama_memory_context_i * mctx_cur);
+
+ggml_tensor * llm_turbo_unpad_v(
+        ggml_context * ctx0,
+        ggml_tensor * cur,
+        const ggml_tensor * v,
+        int64_t orig_v_head);
+
 struct llm_graph_context {
     const llama_model & model;
 

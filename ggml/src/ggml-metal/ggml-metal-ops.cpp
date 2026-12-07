@@ -4872,6 +4872,15 @@ int ggml_metal_op_flash_attn_ext(ggml_metal_op_t ctx, int idx) {
                     nsg *= 2;
                 }
             }
+        } else if (ne01 > 32) {
+            // fork: turbo / asymmetric K/V with DK >= 512 stays on vec at any batch size (see
+            // ggml_metal_op_flash_attn_ext_use_vec). The temp buffer only reserves 32 queries x nwg
+            // partial results, so a large batch must write straight to dst with a single workgroup.
+            nwg = 1;
+            nsg = 1;
+            while (2*nwg*nsg*ncpsg < ne11_attn && nsg < 4) {
+                nsg *= 2;
+            }
         } else {
             nwg = 32;
             nsg = 1;

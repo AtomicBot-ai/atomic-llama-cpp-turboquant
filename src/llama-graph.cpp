@@ -39,7 +39,7 @@
 //
 
 // forward WHT on Q when the cached K is turbo; Q is zero-padded to the 128-aligned K row width first
-static ggml_tensor * llm_turbo_rotate_q(
+ggml_tensor * llm_turbo_rotate_q(
         ggml_context * ctx0,
         ggml_tensor * q,
         const ggml_tensor * k,
@@ -92,7 +92,7 @@ static ggml_tensor * llm_turbo_unrotate_out(
 
 // drop the zero padding of a turbo V whose head dim was padded to 128 in the cache
 // cur is the 2D attention output (padded_v_head * n_head, n_tokens); gate on V's type (asymmetric K=q8_0, V=turbo)
-static ggml_tensor * llm_turbo_unpad_v(
+ggml_tensor * llm_turbo_unpad_v(
         ggml_context * ctx0,
         ggml_tensor * cur,
         const ggml_tensor * v,

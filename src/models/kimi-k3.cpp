@@ -44,7 +44,7 @@ void llama_model_kimi_k3::load_arch_hparams(llama_model_loader & ml) {
     ml.get_key(LLM_KV_ACTIVATION_SITU_LINEAR_BETA,  hparams.situ_linear_beta);
 
     switch (hparams.n_layer()) {
-        case 93: type = LLM_TYPE_2_8T_A104B; break; // Kimi-K3 (~104B active per token)
+        case 93: type = LLM_TYPE_2_8T_A50B; break; // Kimi-K3
         default: type = LLM_TYPE_UNKNOWN;
     }
 }

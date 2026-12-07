@@ -1025,8 +1025,15 @@ ggml_tensor * llama_model_qwen4exp::graph::build_attn_qsa(
     sel = ggml_reshape_4d(ctx0, sel, sel->ne[0], sel->ne[1]/n_stream, 1, n_stream);
     cb(sel, "kq_mask_qsa", il);
 
-    ggml_tensor * cur = build_attn_mha(q, k, v, sel, nullptr, nullptr, nullptr, nullptr, nullptr, n_sel, kq_scale, il);
+    // TurboQuant: pre-rotate Q when K is turbo (the cache stored K rotated); build_attn_mha undoes the V rotation
+    q = llm_turbo_rotate_q(ctx0, q, k, mctx_cur);
+
+    ggml_tensor * cur = build_attn_mha(q, k, v, sel, nullptr, nullptr, nullptr, nullptr, nullptr, n_sel, kq_scale, il,
+            nullptr, nullptr, mctx_cur);
     cb(cur, "kqv_out", il);
+
+    // TurboQuant: drop the V head-dim padding of a turbo V cache
+    cur = llm_turbo_unpad_v(ctx0, cur, v, hparams.n_embd_head_v(il));
 
     // the rotation is its own inverse, so undo it on the value side of the output
     if (inp->self_v_rot[il]) {

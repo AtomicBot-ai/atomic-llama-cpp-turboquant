@@ -703,8 +703,13 @@ llama_model_qwen35::graph_mtp::graph_mtp(const llm_graph_params & params)
 
             ggml_tensor * mask_b = ggml_view_2d(ctx0, kq_mask, kq_mask->ne[0], width, kq_mask->nb[1], (size_t) row0*kq_mask->nb[1]);
 
+            // TurboQuant: pre-rotate Q when K is turbo, drop V padding after (as build_attn does)
+            Q_b = llm_turbo_rotate_q(ctx0, Q_b, k_view, mctx_kv);
+
             cur_b = build_attn_mha(Q_b, k_view, v_view, mask_b, kv_rows, nullptr, nullptr, nullptr, nullptr, 0, kq_scale_chain, il,
-                    mctx_kv->get_k_scale(il), mctx_kv->get_v_scale(il));
+                    mctx_kv->get_k_scale(il), mctx_kv->get_v_scale(il), mctx_kv);
+
+            cur_b = llm_turbo_unpad_v(ctx0, cur_b, v_view, hparams.n_embd_head_v(il));
 
             if (v_rot) {
                 cur_b = llama_mul_mat_hadamard(ctx0, cur_b, v_rot);
