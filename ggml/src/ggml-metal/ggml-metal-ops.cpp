@@ -3553,12 +3553,12 @@ bool ggml_metal_op_flash_attn_ext_use_vec(const ggml_tensor * op) {
 
     // fork: upstream fits the large heads (DK >= 512) in the non-vec threadgroup memory by
     // dequantizing the KV to F16 first; TurboQuant / asymmetric K/V has no such pass (see
-    // ggml_metal_op_flash_attn_ext_kv_type), so these heads stay on the vec kernels at any batch
+    // ggml_metal_op_flash_attn_ext_kv_type), so DK=576 (MLA) stays on the vec kernels at any batch; DK=512 fits the non-vec path (pre-merge behaviour, faster prefill)
     const ggml_type vtype = op->src[2]->type;
     const auto is_turbo = [](ggml_type t) {
         return t == GGML_TYPE_TURBO2_0 || t == GGML_TYPE_TURBO3_0 || t == GGML_TYPE_TURBO4_0;
     };
-    if ((ktype != vtype || is_turbo(ktype) || is_turbo(vtype)) && ne00 >= 512 && ne00 % 32 == 0) {
+    if ((ktype != vtype || is_turbo(ktype) || is_turbo(vtype)) && ne00 > 512 && ne00 % 32 == 0) {
         return true;
     }
 
