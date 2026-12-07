@@ -2023,10 +2023,11 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
             }
             {
                 // fork: any turbo K or V needs head sizes divisible by 32 (no non-32 turbo FA instances)
-                const auto is_turbo_t = [](ggml_type t) {
-                    return t == GGML_TYPE_TURBO2_0 || t == GGML_TYPE_TURBO3_0 || t == GGML_TYPE_TURBO4_0;
-                };
-                if ((is_turbo_t(op->src[1]->type) || is_turbo_t(op->src[2]->type)) &&
+                const enum ggml_type tk = op->src[1]->type;
+                const enum ggml_type tv = op->src[2]->type;
+                const bool k_turbo = tk == GGML_TYPE_TURBO2_0 || tk == GGML_TYPE_TURBO3_0 || tk == GGML_TYPE_TURBO4_0;
+                const bool v_turbo = tv == GGML_TYPE_TURBO2_0 || tv == GGML_TYPE_TURBO3_0 || tv == GGML_TYPE_TURBO4_0;
+                if ((k_turbo || v_turbo) &&
                     (op->src[1]->ne[0] % 32 != 0 || op->src[2]->ne[0] % 32 != 0)) {
                     return false;
                 }
