@@ -1,4 +1,5 @@
 #include "models.h"
+#include "llama-impl.h"
 #include "llama-kv-cache-msa.h"
 
 #include <algorithm>
@@ -101,7 +102,7 @@ void llama_model_unlimitedocr2::load_arch_tensors(llama_model_loader &) {
 }
 
 std::unique_ptr<llm_graph_context> llama_model_unlimitedocr2::build_arch_graph(const llm_graph_params & params) const {
-    return std::make_unique<graph>(*this, params);
+    return std::make_unique<graph>(params);
 }
 
 // per-ubatch inputs of the page rope and the DASH candidate domain, all derived on the host
@@ -278,7 +279,7 @@ void llm_graph_input_uocr2::set_input(const llama_ubatch * ubatch) {
     mctx->set_input_cell_pos(cell_pos, ubatch, 1);
 }
 
-llama_model_unlimitedocr2::graph::graph(const llama_model & model, const llm_graph_params & params) :
+llama_model_unlimitedocr2::graph::graph(const llm_graph_params & params) :
     llm_graph_context(params) {
     const int64_t n_embd_head = hparams.n_embd_head_k();
     const int64_t n_idx       = hparams.indexer_head_size;
@@ -300,7 +301,9 @@ llama_model_unlimitedocr2::graph::graph(const llama_model & model, const llm_gra
 
     auto * inp_attn = build_attn_inp_kv_msa(true);
 
-    ggml_tensor * kq_mask = inp_attn->get_kq_mask();
+    // the routed mask is built over every cache cell, so the kv mask must not be compacted to a row set
+    GGML_ASSERT(inp_attn->self_attn_mask.rows == nullptr && "unlimited-ocr2: compacted KV rows are not supported");
+    ggml_tensor * kq_mask = inp_attn->self_attn_mask.raw;
     const int64_t n_kv = kq_mask->ne[0];
     GGML_ASSERT(kq_mask->ne[1] == n_tokens && kq_mask->ne[3] == 1);
 
@@ -399,7 +402,7 @@ llama_model_unlimitedocr2::graph::graph(const llama_model & model, const llm_gra
 
             // block scores -> entmax inputs (non candidates at -1e4)
             ggml_tensor * z = ggml_mul_mat(ctx0, kbar, ggml_reshape_2d(ctx0, iq, n_idx, n_tokens)); // [nblk, n_tokens]
-            ggml_mul_mat_set_prec(z, GGML_PREC_F32);
+            ggml_prec_set_acc(z, GGML_PREC_F32);
             z = ggml_clamp(ctx0, ggml_scale(ctx0, z, 1.0f/sqrtf((float) n_idx)), -1e4f, 1e4f);
             ggml_tensor * x = ggml_add(ctx0, ggml_mul(ctx0, ggml_scale(ctx0, z, idx_scale), inp->cand), cand_neg);
             cb(x, "dash_x", il);
@@ -448,6 +451,22 @@ llama_model_unlimitedocr2::graph::graph(const llama_model & model, const llm_gra
             cb(mask, "dash_mask", il);
 
             // main attention over the full cache with the routed mask
+            // same K/V preparation as build_attn: the cache's Hadamard rotation and per-layer scale
+            ggml_tensor * k_rot = inp_attn->self_k_rot[il];
+            ggml_tensor * v_rot = inp_attn->self_v_rot[il];
+            if (k_rot) {
+                Qcur = llama_mul_mat_hadamard(ctx0, Qcur, k_rot);
+                Kcur = llama_mul_mat_hadamard(ctx0, Kcur, k_rot);
+            }
+            if (v_rot) {
+                Vcur = llama_mul_mat_hadamard(ctx0, Vcur, v_rot);
+            }
+            if (ggml_tensor * k_scale = mctx_base->get_k_scale(il)) {
+                Kcur = ggml_div(ctx0, Kcur, k_scale);
+            }
+            if (ggml_tensor * v_scale = mctx_base->get_v_scale(il)) {
+                Vcur = ggml_div(ctx0, Vcur, v_scale);
+            }
             ggml_build_forward_expand(gf, Qcur);
             ggml_build_forward_expand(gf, Vcur);
             ggml_build_forward_expand(gf, Kcur);
@@ -456,7 +475,11 @@ llama_model_unlimitedocr2::graph::graph(const llama_model & model, const llm_gra
             ggml_tensor * k = mctx_base->get_k(ctx0, il);
             ggml_tensor * v = mctx_base->get_v(ctx0, il);
 
-            cur = build_attn_mha(Qcur, k, v, nullptr, mask, nullptr, nullptr, 0, kq_scale, il);
+            cur = build_attn_mha(Qcur, k, v, mask, nullptr, nullptr, nullptr, nullptr, nullptr, 0, kq_scale, il,
+                    mctx_base->get_k_scale(il), mctx_base->get_v_scale(il));
+            if (v_rot) {
+                cur = llama_mul_mat_hadamard(ctx0, cur, v_rot);
+            }
             cb(cur, "kqv_out", il);
             cur = build_lora_mm(layer.wo, cur);
             cb(cur, "attn_out", il);
@@ -475,9 +498,9 @@ llama_model_unlimitedocr2::graph::graph(const llama_model & model, const llm_gra
 
         if ((uint32_t) il < hparams.n_layer_dense_lead) {
             cur = build_ffn(cur,
-                    layer.ffn_up,   NULL, NULL,
-                    layer.ffn_gate, NULL, NULL,
-                    layer.ffn_down, NULL, NULL,
+                    layer.ffn_up,   NULL,
+                    layer.ffn_gate, NULL,
+                    layer.ffn_down, NULL,
                     NULL,
                     LLM_FFN_SILU, LLM_FFN_PAR, il);
             cb(cur, "ffn_out", il);
@@ -498,9 +521,9 @@ llama_model_unlimitedocr2::graph::graph(const llama_model & model, const llm_gra
             cb(moe_out, "ffn_moe_out", il);
 
             ggml_tensor * ffn_shexp = build_ffn(cur,
-                    layer.ffn_up_shexp,   NULL, NULL,
-                    layer.ffn_gate_shexp, NULL, NULL,
-                    layer.ffn_down_shexp, NULL, NULL,
+                    layer.ffn_up_shexp,   NULL,
+                    layer.ffn_gate_shexp, NULL,
+                    layer.ffn_down_shexp, NULL,
                     NULL,
                     LLM_FFN_SILU, LLM_FFN_PAR, il);
             cb(ffn_shexp, "ffn_shexp", il);

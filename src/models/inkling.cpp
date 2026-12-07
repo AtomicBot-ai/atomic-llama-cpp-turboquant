@@ -2,6 +2,7 @@
 
 #include "models.h"
 
+#include "../llama-impl.h"
 #include "../llama-kv-cache-iswa.h"
 #include "../llama-kv-cache.h"
 #include "../llama-memory-hybrid-iswa.h"
@@ -189,10 +190,10 @@ public:
 };
 
 std::unique_ptr<llm_graph_context> llama_model_inkling::build_arch_graph(const llm_graph_params & params) const {
-    return std::make_unique<graph>(*this, params);
+    return std::make_unique<graph>(params);
 }
 
-llama_model_inkling::graph::graph(const llama_model & model, const llm_graph_params & params) :
+llama_model_inkling::graph::graph(const llm_graph_params & params) :
     llm_graph_context(params) {
 
     const int64_t head_dim = hparams.n_embd_head_k();
@@ -380,7 +381,7 @@ llama_model_inkling::graph::graph(const llama_model & model, const llm_graph_par
         ggml_tensor * proj = ggml_cont(ctx0, ggml_transpose(ctx0, layer.attn_rel_proj)); // {d_rel, E}
 
         ggml_tensor * rel = ggml_mul_mat(ctx0, proj, r2); // {E, n_head*n_tokens}
-        ggml_mul_mat_set_prec(rel, GGML_PREC_F32_PEDANTIC);
+        ggml_prec_set_acc(rel, GGML_PREC_F32_PEDANTIC);
         rel = ggml_reshape_3d(ctx0, rel, rel_extent, n_head, n_tokens);
 
         if (tau && !is_swa) {
@@ -389,13 +390,16 @@ llama_model_inkling::graph::graph(const llama_model & model, const llm_graph_par
         cb(rel, "inkling_rel_logits", il);
 
         auto * inp_attn = inp_hybrid->get_attn();
-        const int64_t n_stream = (is_swa ? inp_attn->get_kq_mask_swa() : inp_attn->get_kq_mask())->ne[3];
+        const llm_attn_mask & attn_mask = is_swa ? inp_attn->self_attn_mask_swa : inp_attn->self_attn_mask;
+        // the bias below and the banded path index the full cache cell range, not a compacted row set
+        GGML_ASSERT(attn_mask.rows == nullptr && "inkling: compacted KV rows are not supported");
+        const int64_t n_stream = attn_mask.raw->ne[3];
         GGML_ASSERT(n_tokens % n_stream == 0);
 
         if (use_banded_flash(il)) {
             GGML_ASSERT(q->type == GGML_TYPE_F32);
-            auto * k_rot = is_swa ? inp_attn->self_k_rot_swa : inp_attn->self_k_rot;
-            auto * v_rot = is_swa ? inp_attn->self_v_rot_swa : inp_attn->self_v_rot;
+            ggml_tensor * k_rot = is_swa ? inp_attn->self_k_rot_swa[il] : inp_attn->self_k_rot[il];
+            ggml_tensor * v_rot = is_swa ? inp_attn->self_v_rot_swa[il] : inp_attn->self_v_rot[il];
 
             if (k_rot) {
                 q = llama_mul_mat_hadamard(ctx0, q, k_rot);
@@ -458,7 +462,7 @@ llama_model_inkling::graph::graph(const llama_model & model, const llm_graph_par
 
             ggml_tensor * rel_fa = ggml_reshape_4d(ctx0, rel,
                     rel_extent, n_head, n_tokens/n_stream, n_stream);
-            ggml_tensor * mask = is_swa ? inp_attn->get_kq_mask_swa() : inp_attn->get_kq_mask();
+            ggml_tensor * mask = attn_mask.raw;
             mask = ggml_cont(ctx0, ggml_view_4d(ctx0, mask,
                     n_kv_flash, mask->ne[1], mask->ne[2], mask->ne[3],
                     mask->nb[1], mask->nb[2], mask->nb[3], 0));
@@ -506,7 +510,7 @@ llama_model_inkling::graph::graph(const llama_model & model, const llm_graph_par
             }
 
             cur = build_attn(inp_attn,
-                    layer.wo, NULL, NULL,
+                    layer.wo, NULL,
                     q, k, v, kq_b, nullptr, nullptr, 1.0f, il);
         }
         cb(cur, "inkling_attn_o", il);
@@ -516,9 +520,9 @@ llama_model_inkling::graph::graph(const llama_model & model, const llm_graph_par
 
     auto build_dense_ffn = [&](ggml_tensor * cur, int il) -> ggml_tensor * {
         cur = build_ffn(cur,
-                model.layers[il].ffn_up,   NULL, NULL,
-                model.layers[il].ffn_gate, NULL, NULL,
-                model.layers[il].ffn_down, NULL, NULL,
+                model.layers[il].ffn_up,   NULL,
+                model.layers[il].ffn_gate, NULL,
+                model.layers[il].ffn_down, NULL,
                 NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
         cur = ggml_mul(ctx0, cur, model.layers[il].ffn_gscale);
         cb(cur, "inkling_dense_ffn_out", il);
@@ -531,8 +535,8 @@ llama_model_inkling::graph::graph(const llama_model & model, const llm_graph_par
 
         const int64_t n_shexp = hparams.n_expert_shared;
 
-        ggml_tensor * logits = build_lora_mm(
-            layer.ffn_gate_inp, cur, nullptr, GGML_PREC_F32_PEDANTIC); // {n_expert + n_shexp, n_tokens}
+        ggml_tensor * logits = build_lora_mm(layer.ffn_gate_inp, cur); // {n_expert + n_shexp, n_tokens}
+        ggml_prec_set_acc(logits, GGML_PREC_F32_PEDANTIC);
         cb(logits, "inkling_moe_logits", il);
 
         const size_t lsz = ggml_element_size(logits);
@@ -650,9 +654,10 @@ llama_model_inkling::graph::graph(const llama_model & model, const llm_graph_par
 
     if (!cparams.embeddings) {
         cur = ggml_scale(ctx0, cur, hparams.f_logit_scale);
-        cur = build_lora_mm(
-            model.output, cur, nullptr,
-            model.output->type == GGML_TYPE_F32 ? GGML_PREC_F32_PEDANTIC : GGML_PREC_DEFAULT);
+        cur = build_lora_mm(model.output, cur);
+        if (model.output->type == GGML_TYPE_F32) {
+            ggml_prec_set_acc(cur, GGML_PREC_F32_PEDANTIC);
+        }
 
         // padded vocab rows get -inf so samplers never emit a padded id
         if (vocab_mask) {
