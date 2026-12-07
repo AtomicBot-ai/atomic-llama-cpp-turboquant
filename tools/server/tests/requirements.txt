@@ -8,3 +8,4 @@ prometheus-client~=0.20.0
 requests~=2.32.3
 websockets~=15.0
 wget~=3.2
+PyYAML~=6.0
