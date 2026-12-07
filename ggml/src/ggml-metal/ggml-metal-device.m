@@ -2021,6 +2021,16 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
             } else if (op->src[1]->type != op->src[2]->type) {
                 return false;
             }
+            {
+                // fork: any turbo K or V needs head sizes divisible by 32 (no non-32 turbo FA instances)
+                const auto is_turbo_t = [](ggml_type t) {
+                    return t == GGML_TYPE_TURBO2_0 || t == GGML_TYPE_TURBO3_0 || t == GGML_TYPE_TURBO4_0;
+                };
+                if ((is_turbo_t(op->src[1]->type) || is_turbo_t(op->src[2]->type)) &&
+                    (op->src[1]->ne[0] % 32 != 0 || op->src[2]->ne[0] % 32 != 0)) {
+                    return false;
+                }
+            }
             switch (op->src[1]->type) {
                 case GGML_TYPE_F32:
                 case GGML_TYPE_F16:
@@ -2029,9 +2039,15 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
                 case GGML_TYPE_Q4_1:
                 case GGML_TYPE_Q5_0:
                 case GGML_TYPE_Q5_1:
+                    break;
                 case GGML_TYPE_TURBO2_0:
                 case GGML_TYPE_TURBO3_0:
                 case GGML_TYPE_TURBO4_0:
+                    // fork: turbo FA kernels are instantiated only for head sizes divisible by 32
+                    // (fa_common.metal static_assert for quantized caches)
+                    if (op->src[1]->ne[0] % 32 != 0 || op->src[2]->ne[0] % 32 != 0) {
+                        return false;
+                    }
                     break;
                 case GGML_TYPE_F8_E4M3:
                     if (op->src[1]->ne[0] % 32 != 0 || op->src[2]->ne[0] % 32 != 0) {
