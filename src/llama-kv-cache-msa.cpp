@@ -43,8 +43,10 @@ llama_kv_cache_msa::llama_kv_cache_msa(
 
     LLAMA_LOG_INFO("%s: creating indexer KV cache, size = %u cells\n", __func__, kv_size);
 
+    // TurboQuant: indexer keys are scored raw with an unrotated query; a turbo type would store them
+    // WHT-rotated and corrupt the selection, so keep the indexer cache on q8_0.
     kv_idx = std::make_unique<llama_kv_cache>(
-            model, no_alloc, hparams_idx, type_k, type_v,
+            model, no_alloc, hparams_idx, llama_kv_type_is_turbo(type_k) ? GGML_TYPE_Q8_0 : type_k, llama_kv_type_is_turbo(type_v) ? GGML_TYPE_Q8_0 : type_v,
             v_trans, offload, unified, kv_size, n_seq_max,
             n_swa, swa_type, nullptr, filter_idx, reuse, nullptr);
 }

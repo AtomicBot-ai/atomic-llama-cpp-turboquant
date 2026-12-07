@@ -5,6 +5,7 @@
 #include "ggml-common.h"
 
 extern "C" void ggml_vulkan_moe_cache_register(void * reg);
+extern "C" size_t ggml_vulkan_moe_cache_iq_grids(void * dst, size_t dst_size);
 
 static vk_device_architecture get_device_architecture(const vk::PhysicalDevice& device) {
     vk::PhysicalDeviceProperties props = device.getProperties();
@@ -601,8 +602,9 @@ static_assert(offsetof(vk_iq_grids, iq2s)     == 18432);
 static_assert(offsetof(vk_iq_grids, iq3xxs)   == 26624);
 static_assert(offsetof(vk_iq_grids, iq3s)     == 27648);
 
-static void ggml_vk_init_iq_grids(vk_device & device) {
-    auto grids = std::make_unique<vk_iq_grids>(); // zero-initialized
+// Fill a zero-initialized vk_iq_grids from the ggml-common tables.
+// (FORK: split out of ggml_vk_init_iq_grids so the moe-cache module can upload the same layout.)
+static void ggml_vk_pack_iq_grids(vk_iq_grids * grids) {
     for (int i = 0; i < NGRID_IQ1S; ++i) {
         const int8_t * g = (const int8_t *) &iq1s_grid[i];
         uint32_t gpu = 0;
@@ -617,9 +619,26 @@ static void ggml_vk_init_iq_grids(vk_device & device) {
     memcpy(grids->iq2s,   iq2s_grid,   sizeof(grids->iq2s));
     memcpy(grids->iq3xxs, iq3xxs_grid, sizeof(grids->iq3xxs));
     memcpy(grids->iq3s,   iq3s_grid,   sizeof(grids->iq3s));
+}
+
+static void ggml_vk_init_iq_grids(vk_device & device) {
+    auto grids = std::make_unique<vk_iq_grids>(); // zero-initialized
+    ggml_vk_pack_iq_grids(grids.get());
 
     device->iq_grid_buf = ggml_vk_create_buffer_device(device, sizeof(vk_iq_grids));
     ggml_vk_buffer_write(device->iq_grid_buf, 0, grids.get(), sizeof(vk_iq_grids));
+}
+
+// FORK (moe-cache): ggml-vulkan-moe-cache.cpp runs moe_cache_mv.comp with its own descriptor
+// set and must bind the IQ grid tables at IQ_GRID_BINDING, like every ggml-vulkan pipeline.
+// Returns sizeof(vk_iq_grids); when dst is non-null and dst_size is large enough, fills dst
+// with the packed tables (same layout/offsets as types.glsl IQ*_GRID_OFFSET).
+extern "C" size_t ggml_vulkan_moe_cache_iq_grids(void * dst, size_t dst_size) {
+    if (dst != nullptr && dst_size >= sizeof(vk_iq_grids)) {
+        memset(dst, 0, sizeof(vk_iq_grids));
+        ggml_vk_pack_iq_grids(static_cast<vk_iq_grids *>(dst));
+    }
+    return sizeof(vk_iq_grids);
 }
 
 static void ggml_vk_create_pipeline_func(vk_device& device, vk_pipeline& pipeline, size_t spv_size, const void* spv_data, const std::string entrypoint,

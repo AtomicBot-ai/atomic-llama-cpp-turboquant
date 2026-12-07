@@ -10,8 +10,15 @@
 #extension GL_EXT_control_flow_attributes : require
 
 // types.glsl needs FLOAT_TYPE for the shared-memory tables it declares under
-// the DATA_A_* defines; this shader only uses the const tables.
+// the DATA_A_* defines.
 #define FLOAT_TYPE float
+
+// IQ1/IQ2/IQ3 grids: since b13047 types.glsl no longer carries them as
+// compile-time consts. With DATA_A_IQ1_*/IQ2_*/IQ3_* defined it declares the
+// host-uploaded IQGrid buffer at IQ_GRID_BINDING (12) plus the shared tables
+// (iq2xxs_grid, iq2xs_grid, iq2s_grid, iq3xxs_grid, iq3s_grid, iq1s_grid_gpu)
+// that init_iq_shmem() fills, exactly as mul_mat_vec*.comp use them. The host
+// (ggml-vulkan-moe-cache.cpp) binds a vk_iq_grids buffer at binding 12.
 
 #include "types.glsl"
 
@@ -509,7 +516,8 @@ float dot_block_q3_K(const block_q3_K w, const uint ab) {
 // IQ2_XXS: 8 act windows of 32. Each window uses 8 bytes of qs: 4 grid indices
 // (aux8) and 4 bytes of scale+signs (aux32_s); the 4-bit scale sits in the top
 // nibble, signs are 7-bit groups. scale factor (2*scale+1)/8 (CPU reference).
-// The grid table exists in types.glsl only under the matching DATA_A_* define.
+// The grid table (shared, filled by init_iq_shmem) exists in types.glsl only
+// under the matching DATA_A_* define.
 #if MOE_CACHE_WTYPE == 13
 float dot_block_iq2_xxs(const block_iq2_xxs w, const uint ab) {
     float sum = 0.0f;
@@ -524,7 +532,7 @@ float dot_block_iq2_xxs(const block_iq2_xxs w, const uint ab) {
         for (int l = 0; l < 4; l++) {
             const uint idx = (aux32_g >> (8u * uint(l))) & 0xFFu;
             const uint signs = moe_cache_ksigns7((aux32_s >> (7u * uint(l))) & 127u);
-            const uvec2 e = iq2xxs_grid_const[idx];
+            const uvec2 e = iq2xxs_grid[idx];
             for (int i = 0; i < 8; i++) {
                 const uint byte = (i < 4) ? ((e.x >> (8u * uint(i))) & 0xFFu)
                                           : ((e.y >> (8u * uint(i - 4))) & 0xFFu);
@@ -555,7 +563,7 @@ float dot_block_iq2_xs(const block_iq2_xs w, const uint ab) {
             const uint q2w = uint(w.qs[4*ib32 + l]);
             const uint idx = q2w & 511u;
             const uint signs = moe_cache_ksigns7((q2w >> 9u) & 127u);
-            const uvec2 e = iq2xs_grid_const[idx];
+            const uvec2 e = iq2xs_grid[idx];
             int sumi = 0;
             for (int i = 0; i < 8; i++) {
                 const uint byte = (i < 4) ? ((e.x >> (8u * uint(i))) & 0xFFu)
@@ -587,7 +595,7 @@ float dot_block_iq2_s(const block_iq2_s w, const uint ab) {
         for (int l = 0; l < 4; l++) {
             const uint idx = uint(w.qs[4*ib32 + l]) | ((qh << (8u - 2u*uint(l))) & 0x300u);
             const uint sg = uint(w.qs[32 + 4*ib32 + l]);
-            const uvec2 e = iq2s_grid_const[idx];
+            const uvec2 e = iq2s_grid[idx];
             int sumi = 0;
             for (int i = 0; i < 8; i++) {
                 const uint byte = (i < 4) ? ((e.x >> (8u * uint(i))) & 0xFFu)
@@ -617,8 +625,8 @@ float dot_block_iq3_xxs(const block_iq3_xxs w, const uint ab) {
         const block_q8_1 a = data_act[ab + uint(ib32)];
         int sumi = 0;
         for (int l = 0; l < 4; l++) {
-            const uint e1 = iq3xxs_grid_const[uint(w.qs[8*ib32 + 2*l + 0])];
-            const uint e2 = iq3xxs_grid_const[uint(w.qs[8*ib32 + 2*l + 1])];
+            const uint e1 = iq3xxs_grid[uint(w.qs[8*ib32 + 2*l + 0])];
+            const uint e2 = iq3xxs_grid[uint(w.qs[8*ib32 + 2*l + 1])];
             const uint signs = moe_cache_ksigns7((aux32 >> (7u * uint(l))) & 127u);
             for (int i = 0; i < 4; i++) {
                 const int g1 = int((e1 >> (8u * uint(i))) & 0xFFu);
@@ -647,8 +655,8 @@ float dot_block_iq3_s(const block_iq3_s w, const uint ab) {
         const block_q8_1 a = data_act[ab + uint(ib32)];
         int sumi = 0;
         for (int l = 0; l < 4; l++) {
-            const uint e1 = iq3s_grid_const[uint(w.qs[8*ib32 + 2*l + 0]) | ((qh << (8u - 2u*uint(l))) & 256u)];
-            const uint e2 = iq3s_grid_const[uint(w.qs[8*ib32 + 2*l + 1]) | ((qh << (7u - 2u*uint(l))) & 256u)];
+            const uint e1 = iq3s_grid[uint(w.qs[8*ib32 + 2*l + 0]) | ((qh << (8u - 2u*uint(l))) & 256u)];
+            const uint e2 = iq3s_grid[uint(w.qs[8*ib32 + 2*l + 1]) | ((qh << (7u - 2u*uint(l))) & 256u)];
             const uint sg = uint(w.signs[4*ib32 + l]);
             for (int i = 0; i < 4; i++) {
                 const int g1 = int((e1 >> (8u * uint(i))) & 0xFFu);
@@ -670,7 +678,7 @@ float dot_block_iq3_s(const block_iq3_s w, const uint ab) {
 // min term uses the q8_1 activation sum ds.y (CUDA reference).
 #if MOE_CACHE_WTYPE == 18
 float dot_block_iq1_s(const block_iq1_s w, const uint ab) {
-    // iq1s_grid_gpu_const lives under NEEDS_IQ1S_GRID_GPU in types.glsl.
+    // the shared iq1s_grid_gpu table lives under NEEDS_IQ1S_GRID_GPU in types.glsl.
     #if !defined(NEEDS_IQ1S_GRID_GPU)
     #error "moe_cache_mv.comp: IQ1_S requires NEEDS_IQ1S_GRID_GPU"
     #endif
@@ -683,7 +691,7 @@ float dot_block_iq1_s(const block_iq1_s w, const uint ab) {
         int sumi = 0;
         for (int l = 0; l < 4; l++) {
             const uint idx = uint(w.qs[4*ib + l]) | (((qh >> (3u*uint(l))) & 7u) << 8u);
-            const uint e = iq1s_grid_gpu_const[idx];
+            const uint e = iq1s_grid_gpu[idx];
             for (int i = 0; i < 4; i++) {
                 const int g0 = int((e >> (8u*uint(i))) & 0xFu);
                 const int g1 = int((e >> (8u*uint(i) + 4u)) & 0xFu);
@@ -725,7 +733,7 @@ float dot_block_iq1_m(const block_iq1_m w, const uint ab) {
             const uint qhl = (l < 2) ? qh0 : qh1;
             const uint idx = uint(w.qs[4*ib + l]) | ((qhl << (8u - 4u*uint(l % 2))) & 0x700u);
             const float delta = (l == 0) ? delta0 : (l == 1) ? delta1 : (l == 2) ? delta2 : delta3;
-            const uint e = iq1s_grid_gpu_const[idx];
+            const uint e = iq1s_grid_gpu[idx];
             int sumi = 0;
             int sumy = 0;
             for (int i = 0; i < 4; i++) {
@@ -827,6 +835,12 @@ float dot_block_nvfp4(const block_nvfp4 w, const uint ab) {
 #endif // MOE_CACHE_WTYPE == 23
 
 void main() {
+#ifdef NEEDS_INIT_IQ_SHMEM
+    // Copy the IQ grid / kvalues tables into shared memory. Contains a
+    // barrier, so it must run before any early return (uniform control flow).
+    init_iq_shmem(gl_WorkGroupSize);
+#endif
+
     // One thread per (hit, output row) pair, like the Metal kernel.
     const uint id = gl_GlobalInvocationID.x;
     const uint total = uint(p.n_hits) * uint(p.n_out);
