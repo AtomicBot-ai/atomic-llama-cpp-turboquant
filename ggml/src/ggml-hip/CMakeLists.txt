@@ -67,6 +67,9 @@ file(GLOB   SRCS "../ggml-cuda/template-instances/mmf*.cu")
 list(APPEND GGML_SOURCES_ROCM ${SRCS})
 
 ggml_cuda_fattn_instances(${CMAKE_CURRENT_SOURCE_DIR}/../ggml-cuda SRCS)
+# fork: exclude the D>=576 tile kernels on HIP, they exceed the HIP local memory limit (67584 > 65536);
+# fattn-tile.cu never dispatches them under GGML_USE_HIP
+list(FILTER SRCS EXCLUDE REGEX "fattn-tile-instance-.*dkq(576|640)")
 list(APPEND GGML_SOURCES_ROCM ${SRCS})
 # TurboQuant KV cache (fork): the turbo2/3/4 FA instances are compiled unconditionally,
 # outside GGML_CUDA_FA_QUANTS (keep in sync with ggml-cuda/CMakeLists.txt).

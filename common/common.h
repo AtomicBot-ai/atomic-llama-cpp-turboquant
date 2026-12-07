@@ -528,7 +528,6 @@ struct common_params {
     bool    n_parallel_explicit   = false; // true if -np/--parallel was passed on the command line
     int32_t n_sequences           =     1; // number of sequences to decode
     int32_t n_outputs_max         =     0; // max outputs in a batch (0 = n_batch)
-    bool    gdn_replay            = false; // fork --gdn-replay, deprecated no-op: upstream rs_replay is chosen automatically
     int32_t n_outputs_max_per_seq =     1; // max outputs per sequence
     int32_t grp_attn_n            =     1; // group-attention factor
     int32_t grp_attn_w            =   512; // group-attention width

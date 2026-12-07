@@ -4554,8 +4554,8 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         {"--gdn-replay"},
         "deprecated, no effect: replay-based recurrent rollback is now chosen automatically for the models "
         "that support it (kept so existing command lines keep working)",
-        [](common_params & params) {
-            params.gdn_replay = true;
+        [](common_params & /*params*/) {
+            // no-op: the flag is accepted only for command-line compatibility
         }
     ).set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_GDN_REPLAY"));
 

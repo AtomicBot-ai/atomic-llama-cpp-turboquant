@@ -25,13 +25,12 @@ add_library(decision STATIC
             engine-clef.cpp
             engine-laya.cpp
             laya-decide.cpp
-            laya-decide.h
-            ${PROJECT_SOURCE_DIR}/examples/gguf-hash/deps/sha256/sha256.c)
+            laya-decide.h)
 
 # laya-convert: -m <checkpoint dir> is converted to a cached GGUF (decision-checkpoint.h)
 target_link_libraries     (decision PUBLIC laya laya-convert ggml llama)
+target_link_libraries     (decision PRIVATE vendor::hash) # sha256 (upstream moved examples/gguf-hash/deps to vendor/hash)
 target_include_directories(decision PUBLIC . ${PROJECT_SOURCE_DIR}/vendor)
-target_include_directories(decision PRIVATE ${PROJECT_SOURCE_DIR}/examples/gguf-hash/deps) # sha256, also used by llama-gguf-hash
 target_compile_features   (decision PUBLIC cxx_std_17)
 set_target_properties     (decision PROPERTIES POSITION_INDEPENDENT_CODE ON)
 

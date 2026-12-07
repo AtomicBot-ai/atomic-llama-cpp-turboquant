@@ -1045,30 +1045,25 @@ bool decode_range(llama_context *                  ctx,
                   size_t                           begin,
                   size_t                           end,
                   int32_t                          n_batch) {
-    llama_batch batch = llama_batch_init(n_batch, 0, 1);
+    common_batch batch(ctx);
     for (size_t offset = begin; offset < end; offset += size_t(n_batch)) {
-        common_batch_clear(batch);
+        batch.clear();
         const size_t count = std::min<size_t>(n_batch, end - offset);
         for (size_t i = 0; i < count; ++i) {
-            common_batch_add(batch, tokens[offset + i], llama_pos(offset + i), { 0 }, false);
+            batch.add(tokens[offset + i], llama_pos(offset + i), 0, offset + i + 1 == end);
         }
-        if (offset + count == end) {
-            batch.logits[batch.n_tokens - 1] = true;
-        }
-        if (llama_decode(ctx, batch)) {
+        if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get())) {
             std::fprintf(stderr, "decode failed at token %zu\n", offset);
-            llama_batch_free(batch);
             return false;
         }
     }
-    llama_batch_free(batch);
     return true;
 }
 
-bool decode_one(llama_context * ctx, llama_batch & batch, llama_token token, llama_pos position) {
-    common_batch_clear(batch);
-    common_batch_add(batch, token, position, { 0 }, true);
-    return llama_decode(ctx, batch) == 0;
+bool decode_one(llama_context * ctx, common_batch & batch, llama_token token, llama_pos position) {
+    batch.clear();
+    batch.add(token, position, 0, true);
+    return llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 0;
 }
 
 struct suffix_eval {
@@ -1098,7 +1093,7 @@ suffix_eval evaluate_suffix(llama_context *                  ctx,
     const size_t  n_eval  = tokens.size() - first_input - 1;
     result.logits.reserve(n_eval * size_t(n_vocab));
     result.targets.reserve(n_eval);
-    llama_batch batch = llama_batch_init(1, 0, 1);
+    common_batch batch(ctx);
     for (size_t i = first_input; i + 1 < tokens.size(); ++i) {
         if (!decode_one(ctx, batch, tokens[i], llama_pos(i))) {
             std::fprintf(stderr, "suffix decode failed at token %zu\n", i);
@@ -1110,7 +1105,6 @@ suffix_eval evaluate_suffix(llama_context *                  ctx,
         result.logits.insert(result.logits.end(), logits, logits + n_vocab);
         result.targets.push_back(tokens[i + 1]);
     }
-    llama_batch_free(batch);
     return result;
 }
 
@@ -1166,7 +1160,7 @@ std::vector<llama_token> generate_greedy(llama_context *     ctx,
                                          llama_pos           final_prompt_position,
                                          int                 n_generate) {
     std::vector<llama_token> result;
-    llama_batch              batch    = llama_batch_init(1, 0, 1);
+    common_batch             batch(ctx);
     llama_token              input    = final_prompt_token;
     llama_pos                position = final_prompt_position;
     for (int i = 0; i < n_generate; ++i) {
@@ -1183,7 +1177,6 @@ std::vector<llama_token> generate_greedy(llama_context *     ctx,
         result.push_back(next);
         input = next;
     }
-    llama_batch_free(batch);
     return result;
 }
 

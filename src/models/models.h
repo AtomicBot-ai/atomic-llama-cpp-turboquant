@@ -1603,6 +1603,8 @@ struct llama_model_unlimitedocr2 : public llama_model_base {
     llama_model_unlimitedocr2(const struct llama_model_params & params) : llama_model_base(params) {}
     void load_arch_hparams(llama_model_loader & ml) override;
     void load_arch_tensors(llama_model_loader & ml) override;
+    // the DASH router builds ~90 ops per layer over few tensors (was n_tokens*40 / 32 per tensor in the fork)
+    uint32_t graph_nodes_per_tensor() const override { return 32; }
 
     struct graph : public llm_graph_context {
         graph(const llm_graph_params & params);

@@ -11,12 +11,13 @@
 #include "clef-prompt.h"
 
 #include "llama.h"
-#include "../../src/llama-ext.h" // llama_set_decision_order (staging API)
+#include "../../src/llama-ext.h" // staging API: llama_batch_ext_set_pool_span[_type], llama_get_embeddings_pool_span
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <stdexcept>
 
 namespace {
@@ -113,14 +114,51 @@ struct engine_clef : decision_engine {
     }
 
     // the head scores of a prompt, one per option span; false when cancelled
+    // each run of tokens with one CLEF_ORDER_* != NONE (a question text or an option text) is one pool span,
+    // numbered from 1 in prompt order; the head returns one score per option span (llama_get_embeddings_pool_span)
     bool compute(const clef_prompt & p, const std::atomic<bool> * c, std::vector<float> & scores) {
         if (cancelled(c)) {
             return false;
         }
+        GGML_ASSERT(p.order.size() == p.tokens.size());
+
+        struct batch_deleter { void operator()(llama_batch_ext * b) const { llama_batch_ext_free(b); } };
+        std::unique_ptr<llama_batch_ext, batch_deleter> batch(llama_batch_ext_init(ctx));
+
+        std::vector<int32_t> option_spans; // span id of each option, in prompt order
+        int32_t span = 0;
+        for (size_t i = 0; i < p.tokens.size(); ++i) {
+            const int32_t order = p.order[i];
+            const int32_t idx = llama_batch_ext_add_token(batch.get(), 0, p.tokens[i]);
+            if (idx < 0) {
+                throw decision_error(DECISION_REASON_INTERNAL, "clef: failed to add a prompt token to the batch (" + std::to_string(idx) + ")");
+            }
+            const llama_pos pos = (llama_pos) i;
+            llama_batch_ext_set_pos(batch.get(), idx, &pos);
+            if (order == CLEF_ORDER_NONE) {
+                continue;
+            }
+            if (i == 0 || p.order[i - 1] != order) {
+                span++; // a new question or option text starts here
+                llama_batch_ext_set_pool_span_type(batch.get(), span, (llama_pool_span_type) order);
+                if (order == CLEF_ORDER_OPTION) {
+                    option_spans.push_back(span);
+                }
+            }
+            if (!llama_batch_ext_set_pool_span(batch.get(), idx, span)) {
+                throw decision_error(DECISION_REASON_INTERNAL, "clef: failed to set the pool span of token " + std::to_string(i));
+            }
+        }
+        if ((int32_t) option_spans.size() != p.n_options) {
+            throw decision_error(DECISION_REASON_INTERNAL, "clef: the prompt has " + std::to_string(option_spans.size()) +
+                                 " option spans, expected " + std::to_string(p.n_options));
+        }
+        if (!p.tokens.empty()) {
+            llama_batch_ext_set_output_embd(batch.get(), (int32_t) p.tokens.size() - 1, true);
+        }
+
         cancel = c;
-        llama_set_decision_order(ctx, p.order.data(), (int32_t) p.order.size());
-        llama_batch batch = llama_batch_get_one(const_cast<int32_t *>(p.tokens.data()), (int32_t) p.tokens.size());
-        const int32_t rc = llama_decode(ctx, batch);
+        const int32_t rc = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get());
         cancel = nullptr;
         if (rc == 2 && cancelled(c)) {
             return false;
@@ -128,16 +166,18 @@ struct engine_clef : decision_engine {
         if (rc != 0) {
             throw decision_error(DECISION_REASON_INTERNAL, "clef forward pass failed (" + std::to_string(rc) + ")");
         }
-        const float * emb = llama_get_embeddings(ctx);
-        if (!emb) {
-            throw decision_error(DECISION_REASON_INTERNAL, "clef forward pass returned no scores");
-        }
-        scores.assign(emb, emb + p.n_options);
-        for (float s : scores) {
-            // the head answers NaN when the batch order has no usable spans
-            if (!std::isfinite(s)) {
+        scores.clear();
+        scores.reserve(option_spans.size());
+        for (const int32_t s : option_spans) {
+            const float * emb = llama_get_embeddings_pool_span(ctx, s);
+            if (!emb) {
+                throw decision_error(DECISION_REASON_INTERNAL, "clef forward pass returned no score for span " + std::to_string(s));
+            }
+            // the head answers NaN when the batch has no usable spans
+            if (!std::isfinite(emb[0])) {
                 throw decision_error(DECISION_REASON_INTERNAL, "clef head returned a non-finite score");
             }
+            scores.push_back(emb[0]);
         }
         return true;
     }

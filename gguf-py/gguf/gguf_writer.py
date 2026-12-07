@@ -940,6 +940,28 @@ class GGUFWriter:
     def add_hidden_act(self, value: str) -> None:
         self.add_string(Keys.LLM.HIDDEN_ACT.format(arch=self.arch), value)
 
+    # laya decision model (fork-only)
+    def add_head_layers(self, value: int) -> None:
+        self.add_uint32(Keys.LLM.HEAD_LAYERS.format(arch=self.arch), value)
+
+    def add_n_qtype(self, value: int) -> None:
+        self.add_uint32(Keys.LLM.N_QTYPE.format(arch=self.arch), value)
+
+    def add_marker_token_id(self, value: int) -> None:
+        self.add_uint32(Keys.LLM.MARKER_TOKEN_ID.format(arch=self.arch), value)
+
+    def add_max_len(self, value: int) -> None:
+        self.add_uint32(Keys.LLM.MAX_LEN.format(arch=self.arch), value)
+
+    def add_head_max_len(self, value: int) -> None:
+        self.add_uint32(Keys.LLM.HEAD_MAX_LEN.format(arch=self.arch), value)
+
+    def add_temperature(self, value: Sequence[float]) -> None:
+        self.add_array(Keys.LLM.TEMPERATURE.format(arch=self.arch), value)
+
+    def add_act_classes(self, value: int) -> None:
+        self.add_uint32(Keys.LLM.ACT_CLASSES.format(arch=self.arch), value)
+
     def add_expert_group_scale(self, value: float) -> None:
         self.add_float32(Keys.LLM.EXPERT_GROUP_SCALE.format(arch=self.arch), value)
 
@@ -1131,6 +1153,10 @@ class GGUFWriter:
 
     def add_target_hidden_size(self, value: int) -> None:
         self.add_uint32(Keys.LLM.TARGET_HIDDEN_SIZE.format(arch=self.arch), value)
+
+    # DFlash drafter decoder-layer contract (fork-only, e.g. "laguna")
+    def add_decoder_arch(self, value: str) -> None:
+        self.add_string(Keys.LLM.DECODER_ARCH.format(arch=self.arch), value)
 
     def add_norm_before_residual(self, value: bool) -> None:
         self.add_bool(Keys.LLM.NORM_BEFORE_RESIDUAL.format(arch=self.arch), value)

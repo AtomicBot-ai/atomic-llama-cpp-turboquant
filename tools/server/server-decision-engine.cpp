@@ -1,5 +1,6 @@
 #include "server-decision-engine.h"
-#include "server-common.h"
+// not server-common.h: upstream made its `json` alias common_json, while tools/decision uses
+// nlohmann::ordered_json under the same name; the two cannot share a translation unit
 
 #include "decision.h"
 #include "decision-calib.h"
@@ -26,6 +27,16 @@
 #include <mutex>
 #include <thread>
 
+// the server log prefixes of server-common.h
+#define SRV_INF(fmt, ...) LOG_INF("srv  %12.*s: " fmt, 12, __func__, __VA_ARGS__)
+#define SRV_WRN(fmt, ...) LOG_WRN("srv  %12.*s: " fmt, 12, __func__, __VA_ARGS__)
+#define SRV_ERR(fmt, ...) LOG_ERR("srv  %12.*s: " fmt, 12, __func__, __VA_ARGS__)
+
+// safe_json_to_str of server-common.h, for nlohmann json: invalid UTF-8 is replaced, never thrown
+static std::string dec_json_to_str(const json & data) {
+    return data.dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
 using dec_clock = std::chrono::steady_clock;
 
 static double dec_ms(dec_clock::time_point t0, dec_clock::time_point t1) {
@@ -39,7 +50,7 @@ static double dec_ms(dec_clock::time_point t0, dec_clock::time_point t1) {
 static server_http_res_ptr dec_json_res(int status, const json & body) {
     auto res = std::make_unique<server_http_res>();
     res->status = status;
-    res->data   = safe_json_to_str(body);
+    res->data   = dec_json_to_str(body);
     return res;
 }
 
