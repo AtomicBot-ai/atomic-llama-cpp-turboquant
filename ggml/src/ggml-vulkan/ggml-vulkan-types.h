@@ -1,5 +1,7 @@
 #pragma once
 
+// vulkan_core.h first: ggml-vulkan.h only declares the MoE-cache handle exports when VK_VERSION_1_0 is defined
+#include <vulkan/vulkan_core.h>
 #include "ggml-vulkan.h"
 
 #include <vulkan/vulkan_core.h>
