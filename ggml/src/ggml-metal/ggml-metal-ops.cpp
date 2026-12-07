@@ -3081,8 +3081,13 @@ static int ggml_metal_op_mul_mat_impl(ggml_metal_op_t ctx, int idx) {
         static const bool tq_no_rotate = getenv("TQ_NO_ROTATE") != nullptr;
 
         // TQ weight optimization: pre-rotate activations, use no-RHT dequant, then un-rotate
-        // (kernel_tq3_rotate_act works on F32 activations in place)
-        if (is_tq_weight && ne00 % 32 == 0 && !tq_no_rotate && op->src[1]->type == GGML_TYPE_F32) {
+        // (kernel_tq3_rotate_act works on F32 activations in place). The rotate kernel walks src1
+        // as one flat array of ne10*ne11*ne12*ne13 floats, so it is only correct for a contiguous
+        // src1: a strided view (e.g. rows of 1536 inside a 1600-wide buffer) would rotate the wrong
+        // elements and leave the tail rows unrotated. Non-contiguous src1 falls back to the standard
+        // mul_mm (with-inverse-RHT dequant), which reads src1 through nb11/nb12/nb13.
+        if (is_tq_weight && ne00 % 32 == 0 && !tq_no_rotate && op->src[1]->type == GGML_TYPE_F32 &&
+                ggml_is_contiguous(op->src[1])) {
             // Step 1: Forward-rotate src1 in-place
             const int64_t n_act = (int64_t)ne10 * ne11 * ne12 * ne13;
             int64_t n_act_val = n_act;
@@ -3335,7 +3340,10 @@ static int ggml_metal_op_mul_mat_id_impl(ggml_metal_op_t ctx, int idx) {
         {
             // fork: TQ weight MoE - pre-rotate the activations in place, run the rotated (no inverse
             // RHT) dequant kernel, then un-rotate. kernel_tq3_rotate_act works on F32 activations.
-            const bool tq_rotate = is_tq_weight && ne00 % 32 == 0 && op->src[1]->type == GGML_TYPE_F32;
+            // The rotate kernel walks src1 as a flat array, so a non-contiguous src1 takes the
+            // standard (with-inverse-RHT) kernel instead, same rule as the dense mul_mm path.
+            const bool tq_rotate = is_tq_weight && ne00 % 32 == 0 && op->src[1]->type == GGML_TYPE_F32 &&
+                ggml_is_contiguous(op->src[1]);
 
             const int64_t n_act_val = (int64_t)ne10 * ne11 * ne12 * ne13;
 
