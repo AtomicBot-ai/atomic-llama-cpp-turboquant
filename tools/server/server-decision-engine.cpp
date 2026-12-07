@@ -346,7 +346,9 @@ struct server_decision {
             const char * trace_dir = std::getenv("LAYA_TRACE_DIR");
             eparams.trace_dir = trace_dir ? trace_dir : "";
         }
-        eparams.use_mmap   = params.load_mode == LLAMA_LOAD_MODE_MMAP || params.load_mode == LLAMA_LOAD_MODE_MMAP_MLOCK;
+        // auto (the default since upstream's load-mode enum) maps the file, as llama-model-loader does
+        eparams.use_mmap   = params.load_mode == LLAMA_LOAD_MODE_MMAP || params.load_mode == LLAMA_LOAD_MODE_MMAP_MLOCK
+                          || params.load_mode == LLAMA_LOAD_MODE_AUTO;
         eparams.use_mlock  = params.load_mode == LLAMA_LOAD_MODE_MLOCK || params.load_mode == LLAMA_LOAD_MODE_MMAP_MLOCK;
         eparams.warmup     = params.warmup;
         eparams.n_ctx      = params.n_ctx; // clef: the longest prompt (-c), 0: the engine default

@@ -859,8 +859,12 @@ def test_api_key():
                               headers={"Authorization": "Bearer sk-decision"})
     assert res.status_code == 200
     assert server.make_request("GET", "/props").status_code == 401
-    for path in ["/health", "/v1/health", "/models", "/v1/models"]:
+    for path in ["/health", "/v1/health"]:
         assert server.make_request("GET", path).status_code == 200, path
+    # upstream #26347: the model list needs the key once authentication is on
+    for path in ["/models", "/v1/models"]:
+        assert server.make_request("GET", path).status_code == 401, path
+        assert server.make_request("GET", path, headers={"Authorization": "Bearer sk-decision"}).status_code == 200, path
 
 
 def metric(name: str) -> float:
