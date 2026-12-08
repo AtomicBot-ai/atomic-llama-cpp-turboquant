@@ -102,10 +102,12 @@ jobs:
 
       - name: Setup Vulkan SDK
         if: steps.cache-sdk.outputs.cache-hit != 'true'
-        uses: ./.github/actions/linux-setup-vulkan
+        # upstream removed the linux-setup-vulkan wrapper; this is what it did
+        uses: ./.github/actions/unarchive-tar
         with:
+          url: https://sdk.lunarg.com/sdk/download/${{ env.VULKAN_SDK_VERSION }}/linux/vulkan_sdk.tar.xz
           path: ./vulkan_sdk
-          version: ${{ env.VULKAN_SDK_VERSION }}
+          strip: 1
 
       - name: ccache
         uses: ggml-org/ccache-action@v1.2.21
@@ -132,5 +134,6 @@ jobs:
           export GGML_VK_DISABLE_COOPMAT=1
           # This is using llvmpipe and runs slower than other backends.
           # The backend op and MoE cache integration suites exceed their
-          # per-test timeouts on the software renderer, so skip them here.
-          ctest -L main -E "test-backend-ops|test-moe-cache" --verbose --timeout 900
+          # per-test timeouts on the software renderer, so skip them here
+          # (test-llama-context: upstream skips it on llvmpipe as too slow).
+          ctest -L main -E "test-backend-ops|test-moe-cache|test-llama-context" --verbose --timeout 900

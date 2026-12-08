@@ -1,6 +1,7 @@
 #include "llama-kv-stream-plan.h"
 #include "testing.h"
 
+#include <cmath>
 #include <cstdint>
 
 namespace {

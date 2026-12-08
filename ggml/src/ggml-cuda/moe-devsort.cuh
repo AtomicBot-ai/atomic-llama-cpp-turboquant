@@ -8,7 +8,8 @@
 //   ids_to_sorted   [ne_get_rows]  gather index into src1 for each sorted slot
 //   ids_from_sorted [ne_get_rows]  sorted position for each original (token,used) slot
 //   tokens_per_expert_dev [ne02]   count per expert (caller D2Hs this for GEMM sizing)
-// scratch_offsets / scratch_fill are caller-provided device scratch of ne02 int32 each.
+// scratch_offsets is caller-provided device scratch of ne02 + 1 int32 ([ne02] = number of sorted rows),
+// scratch_fill of ne02 int32. Slots with id -1 (skipped) get ids_from_sorted = number of sorted rows.
 //
 // ids layout matches the host reader: expert = *(int32_t*)(ids + i12*ids_nb1 + iex*ids_nb0).
 void ggml_cuda_moe_build_sorted_ids(

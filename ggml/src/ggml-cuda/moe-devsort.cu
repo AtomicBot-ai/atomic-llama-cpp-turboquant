@@ -19,13 +19,15 @@ static __global__ void k_moe_hist(const char * __restrict__ ids, int n_slots, in
     if (e >= 0 && e < n_experts) atomicAdd(&tpe[e], 1);
 }
 
-// Exclusive prefix sum over the ne02 experts. Deliberately SINGLE-THREADED: ne02 is
+// Exclusive prefix sum over the ne02 experts, plus out[n] = total (the number of sorted rows,
+// i.e. the index of the zero row the skipped slots point at). Deliberately SINGLE-THREADED: ne02 is
 // small on today's MoE models (~<=256), so a parallel scan isn't worth the complexity.
 // Revisit (e.g. a Blelloch scan) if a model with a much higher expert count shows up.
 static __global__ void k_moe_excl_scan(const int32_t * __restrict__ in, int32_t * __restrict__ out, int n) {
     if (blockIdx.x == 0 && threadIdx.x == 0) {
         int32_t acc = 0;
         for (int i = 0; i < n; i++) { out[i] = acc; acc += in[i]; }
+        out[n] = acc;
     }
 }
 
@@ -41,9 +43,12 @@ static __global__ void k_moe_scatter(const char * __restrict__ ids, int n_slots,
     const int i12 = slot / n_used;
     const int iex = slot % n_used;
     const int e = *(const int32_t *)(ids + (size_t)i12 * nb1 + (size_t)iex * nb0);
-    // Same OOB guard as the histogram: offsets[e]/fill[e] and the derived write would be
-    // out of bounds for a malformed expert index. Well-formed ids never trip this.
-    if (e < 0 || e >= n_experts) return;
+    // A skipped slot (id -1) has no sorted row: it reads the zero row after the sorted rows.
+    // A malformed index takes the same row instead of an out-of-bounds offsets[e]/fill[e].
+    if (e < 0 || e >= n_experts) {
+        from_sorted[slot] = offsets[n_experts];
+        return;
+    }
     const int pos = offsets[e] + atomicAdd(&fill[e], 1);
     to_sorted[pos]    = i12 * ne11 + (iex % ne11);  // matches host: i12*ne11 + iex%ne11
     from_sorted[slot] = pos;

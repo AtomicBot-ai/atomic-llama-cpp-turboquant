@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       sign:
-        description: "Authenticode-sign the Windows runtime binaries (costs KeyLocker signatures)"
+        description: "Authenticode-sign the Windows runtime binaries with the Azure Key Vault key"
         type: boolean
         default: false
   push:
@@ -150,7 +150,7 @@ jobs:
           sudo dpkg -i cuda-keyring_1.1-1_all.deb
           sudo apt-get update -y
           sudo apt-get install -y build-essential \
-            cuda-nvcc-13-3 cuda-cccl-13-3 cuda-cudart-dev-13-3 libcublas-dev-13-3
+            cuda-nvcc-13-3 cuda-cccl-13-3 cuda-cudart-dev-13-3 libcublas-dev-13-3 cuda-nvml-dev-13-3
           echo "/usr/local/cuda/bin" >> "$GITHUB_PATH"
 
       - name: Build
@@ -169,7 +169,7 @@ jobs:
             -DGGML_NATIVE=OFF \
             -DGGML_CPU_ALL_VARIANTS=ON \
             -DGGML_CUDA=ON \
-            -DGGML_CUDA_CUB_3DOT2=ON \
+            -DGGML_CUDA_CCCL_VERSION=v3.4.3 \
             -DCMAKE_CUDA_ARCHITECTURES="75-virtual;80-virtual;86-real;89-real;120-real" \
             -DCMAKE_CUDA_FLAGS=-compress-mode=size \
             -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache \
@@ -252,7 +252,7 @@ jobs:
           sudo dpkg -i cuda-keyring_1.1-1_all.deb
           sudo apt-get update -y
           sudo apt-get install -y \
-            cuda-nvcc-13-3 cccl-13-3 cuda-cudart-dev-13-3 libcublas-dev-13-3 \
+            cuda-nvcc-13-3 cccl-13-3 cuda-cudart-dev-13-3 libcublas-dev-13-3 cuda-nvml-dev-13-3 \
             cuda-cuobjdump-13-3
           echo "/usr/local/cuda/bin" >> "$GITHUB_PATH"
 
@@ -271,7 +271,7 @@ jobs:
             -DGGML_NATIVE=OFF \
             -DGGML_CPU_ALL_VARIANTS=ON \
             -DGGML_CUDA=ON \
-            -DGGML_CUDA_CUB_3DOT2=ON \
+            -DGGML_CUDA_CCCL_VERSION=v3.4.3 \
             -DCMAKE_CUDA_ARCHITECTURES="90-virtual;121-real" \
             -DCMAKE_CUDA_FLAGS=-compress-mode=size \
             -DCMAKE_CUDA_HOST_COMPILER=g++-14 \
@@ -413,7 +413,7 @@ jobs:
           sudo dpkg -i cuda-keyring_1.1-1_all.deb
           sudo apt-get update -y
           sudo apt-get install -y build-essential \
-            cuda-nvcc-12-4 cuda-cccl-12-4 cuda-cudart-dev-12-4 libcublas-dev-12-4
+            cuda-nvcc-12-4 cuda-cccl-12-4 cuda-cudart-dev-12-4 libcublas-dev-12-4 cuda-nvml-dev-12-4
           echo "/usr/local/cuda/bin" >> "$GITHUB_PATH"
 
       - name: Build
@@ -431,7 +431,7 @@ jobs:
             -DGGML_NATIVE=OFF \
             -DGGML_CPU_ALL_VARIANTS=ON \
             -DGGML_CUDA=ON \
-            -DGGML_CUDA_CUB_3DOT2=ON \
+            -DGGML_CUDA_CCCL_VERSION=v3.4.3 \
             -DCMAKE_CUDA_ARCHITECTURES="61-virtual;75-real;86-real;89-real" \
             -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache \
             -DLLAMA_CURL=OFF \
@@ -508,7 +508,7 @@ jobs:
           sudo dpkg -i cuda-keyring_1.1-1_all.deb
           sudo apt-get update -y
           sudo apt-get install -y build-essential \
-            cuda-nvcc-${{ matrix.pkg }} cuda-cccl-${{ matrix.pkg }} cuda-cudart-dev-${{ matrix.pkg }} libcublas-dev-${{ matrix.pkg }}
+            cuda-nvcc-${{ matrix.pkg }} cuda-cccl-${{ matrix.pkg }} cuda-cudart-dev-${{ matrix.pkg }} libcublas-dev-${{ matrix.pkg }} cuda-nvml-dev-${{ matrix.pkg }}
           echo "/usr/local/cuda/bin" >> "$GITHUB_PATH"
 
       - name: Compile ggml-cuda
@@ -641,6 +641,16 @@ jobs:
 
   windows-x64:
     runs-on: windows-2022
+    # Signing goes through Azure Key Vault: the OIDC federated credential is
+    # bound to the codesign environment, which also holds the AZURE_*
+    # variables. Only runs that sign enter it (same condition as the "Sign
+    # Windows binaries" step), so PR and unsigned runs create no deployment.
+    environment: ${{ (github.event_name != 'pull_request' && (inputs.sign || vars.SIGN_DEV_BUILDS == 'true')) && 'codesign' || '' }}
+    # Job-level permissions replace the defaults: contents for the checkout,
+    # id-token for the Azure sign-in.
+    permissions:
+      contents: read
+      id-token: write
 
     strategy:
       fail-fast: false
@@ -653,10 +663,10 @@ jobs:
           # Do not add flags here -- see the CUDA_EXTRA note in the Build step.
           - variant: cuda-12.4
             cuda: '12.4'
-            cmake_flags: '-DGGML_CUDA=ON -DGGML_CUDA_CUB_3DOT2=ON'
+            cmake_flags: '-DGGML_CUDA=ON -DGGML_CUDA_CCCL_VERSION=v3.4.3'
           - variant: cuda-13.3
             cuda: '13.3'
-            cmake_flags: '-DGGML_CUDA=ON -DGGML_CUDA_CUB_3DOT2=ON'
+            cmake_flags: '-DGGML_CUDA=ON -DGGML_CUDA_CCCL_VERSION=v3.4.3'
 
     steps:
       - name: Clone
@@ -679,6 +689,7 @@ jobs:
         uses: ./.github/actions/windows-setup-cuda
         with:
           cuda_version: ${{ matrix.cuda }}
+          cuda_arch: x64
 
       - name: Install Vulkan SDK
         if: ${{ matrix.variant == 'vulkan' }}
@@ -715,7 +726,7 @@ jobs:
         # permanently "Expected" and the PR unmergeable.
         # Nothing that runs today loses support: only 90-virtual on 12.4
         # (Hopper still JITs from 80-virtual) and 121a-real on 13.3 are dropped.
-        # NOTE: GGML_CUDA_CUB_3DOT2 can be dropped once CCCL 3.2 ships in the CTK used here.
+        # NOTE: GGML_CUDA_CCCL_VERSION can be dropped once the CTK used here bundles CCCL >= 3.5 (CTK >= 13.5).
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
           set CUDA_EXTRA=
@@ -755,12 +766,13 @@ jobs:
               Copy-Item $_.FullName -Destination $dst -Force
             }
 
-      # Dev binaries are for internal testing: unsigned by default. Every signed
-      # file costs one KeyLocker signature (about 200 per push when everything
-      # was signed). Sign on demand: a manual run with "sign", or the repository
-      # variable SIGN_DEV_BUILDS=true; then only the runtime the app runs, and a
-      # signing failure (quota, DigiCert outage) does not stop the archives from
-      # being published. Signed before staging, so the archive carries them.
+      # Dev binaries are for internal testing: unsigned by default. Sign on
+      # demand: a manual run with "sign", or the repository variable
+      # SIGN_DEV_BUILDS=true; then only the runtime the app runs, and a signing
+      # failure (Azure sign-in, Key Vault or timestamp outage) does not stop
+      # the archives from being published. Signed before staging, so the
+      # archive carries them. Keep this condition in sync with the job's
+      # environment.
       - name: Sign Windows binaries
         if: ${{ github.event_name != 'pull_request' && (inputs.sign || vars.SIGN_DEV_BUILDS == 'true') }}
         continue-on-error: true
@@ -768,9 +780,10 @@ jobs:
         with:
           path: build\bin\Release
           scope: runtime
-          sm-api-key: ${{ secrets.SM_API_KEY }}
-          sm-client-cert-b64: ${{ secrets.SM_CLIENT_CERT_FILE_B64 }}
-          sm-client-cert-password: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          key-vault: ${{ vars.AZURE_KEY_VAULT }}
+          certificate: ${{ vars.AZURE_CODESIGN_CERT }}
 
       - name: Prepare archive
         shell: pwsh
@@ -804,6 +817,12 @@ jobs:
   # row: different toolchain, and the matrix row names are required checks.
   windows-x64-rocm:
     runs-on: windows-2022
+    # Same signing setup as windows-x64: enters the codesign environment only
+    # when the "Sign HIP backend" step will run.
+    environment: ${{ (github.event_name != 'pull_request' && (inputs.sign || vars.SIGN_DEV_BUILDS == 'true')) && 'codesign' || '' }}
+    permissions:
+      contents: read
+      id-token: write
     env:
       # ROCm wheels (TheRock). Keep in sync with the upstream `windows-rocm` job.
       ROCM_VERSION: "10.0.0"
@@ -975,9 +994,10 @@ jobs:
         uses: ./.github/actions/windows-code-sign
         with:
           path: hip-out
-          sm-api-key: ${{ secrets.SM_API_KEY }}
-          sm-client-cert-b64: ${{ secrets.SM_CLIENT_CERT_FILE_B64 }}
-          sm-client-cert-password: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          key-vault: ${{ vars.AZURE_KEY_VAULT }}
+          certificate: ${{ vars.AZURE_CODESIGN_CERT }}
 
       - name: Upload HIP backend
         uses: actions/upload-artifact@v4
@@ -1143,6 +1163,14 @@ jobs:
             -DPython3_EXECUTABLE="$(command -v python)"
           cmake --build build --config Release -j $(nproc) \
             --target test-decision-json test-decision-request test-decision-calib test-decision-router test-decision-reference test-decision-clef test-laya-convert llama-server llama-laya-cli llama-laya-convert test-laya-backend-precision test-laya-backend-parity
+
+      # the windows-2025 image ships VS 2026 (MSVC STL 14.52), whose yvals_core.h refuses clang < 22
+      # (STL1000); upstream pins LLVM 22.1.8 the same way in server.yml / build-cpu.yml (#32548)
+      - name: Install LLVM (Windows)
+        if: ${{ runner.os == 'Windows' }}
+        run: |
+          choco install llvm --version=22.1.8
+          echo "C:\Program Files\LLVM\bin" >> $env:GITHUB_PATH
 
       # same toolchain as the server.yml Windows job
       - name: Build (Windows)

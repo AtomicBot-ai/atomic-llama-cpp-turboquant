@@ -158,7 +158,7 @@ jobs:
           sudo dpkg -i cuda-keyring_1.1-1_all.deb
           sudo apt-get update -y
           sudo apt-get install -y build-essential \
-            cuda-nvcc-13-3 cuda-cccl-13-3 cuda-cudart-dev-13-3 libcublas-dev-13-3
+            cuda-nvcc-13-3 cuda-cccl-13-3 cuda-cudart-dev-13-3 libcublas-dev-13-3 cuda-nvml-dev-13-3
           echo "/usr/local/cuda/bin" >> "$GITHUB_PATH"
 
       - name: Build
@@ -177,7 +177,7 @@ jobs:
             -DGGML_NATIVE=OFF \
             -DGGML_CPU_ALL_VARIANTS=ON \
             -DGGML_CUDA=ON \
-            -DGGML_CUDA_CUB_3DOT2=ON \
+            -DGGML_CUDA_CCCL_VERSION=v3.4.3 \
             -DCMAKE_CUDA_ARCHITECTURES="75-virtual;80-virtual;86-real;89-real;120-real" \
             -DCMAKE_CUDA_FLAGS=-compress-mode=size \
             -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache \
@@ -261,7 +261,7 @@ jobs:
           sudo dpkg -i cuda-keyring_1.1-1_all.deb
           sudo apt-get update -y
           sudo apt-get install -y \
-            cuda-nvcc-13-3 cccl-13-3 cuda-cudart-dev-13-3 libcublas-dev-13-3 \
+            cuda-nvcc-13-3 cccl-13-3 cuda-cudart-dev-13-3 libcublas-dev-13-3 cuda-nvml-dev-13-3 \
             cuda-cuobjdump-13-3
           echo "/usr/local/cuda/bin" >> "$GITHUB_PATH"
 
@@ -280,7 +280,7 @@ jobs:
             -DGGML_NATIVE=OFF \
             -DGGML_CPU_ALL_VARIANTS=ON \
             -DGGML_CUDA=ON \
-            -DGGML_CUDA_CUB_3DOT2=ON \
+            -DGGML_CUDA_CCCL_VERSION=v3.4.3 \
             -DCMAKE_CUDA_ARCHITECTURES="90-virtual;121-real" \
             -DCMAKE_CUDA_FLAGS=-compress-mode=size \
             -DCMAKE_CUDA_HOST_COMPILER=g++-14 \
@@ -424,7 +424,7 @@ jobs:
           sudo dpkg -i cuda-keyring_1.1-1_all.deb
           sudo apt-get update -y
           sudo apt-get install -y build-essential \
-            cuda-nvcc-12-4 cuda-cccl-12-4 cuda-cudart-dev-12-4 libcublas-dev-12-4
+            cuda-nvcc-12-4 cuda-cccl-12-4 cuda-cudart-dev-12-4 libcublas-dev-12-4 cuda-nvml-dev-12-4
           echo "/usr/local/cuda/bin" >> "$GITHUB_PATH"
 
       - name: Build
@@ -442,7 +442,7 @@ jobs:
             -DGGML_NATIVE=OFF \
             -DGGML_CPU_ALL_VARIANTS=ON \
             -DGGML_CUDA=ON \
-            -DGGML_CUDA_CUB_3DOT2=ON \
+            -DGGML_CUDA_CCCL_VERSION=v3.4.3 \
             -DCMAKE_CUDA_ARCHITECTURES="61-virtual;75-real;86-real;89-real" \
             -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache \
             -DLLAMA_CURL=OFF \
@@ -597,6 +597,14 @@ jobs:
   windows-x64:
     needs: verify-version
     runs-on: windows-2022
+    # Signing goes through Azure Key Vault: the OIDC federated credential is
+    # bound to the codesign environment, which also holds the AZURE_*
+    # variables. Job-level permissions replace the defaults: contents for the
+    # checkout, id-token for the Azure sign-in.
+    environment: codesign
+    permissions:
+      contents: read
+      id-token: write
 
     strategy:
       fail-fast: false
@@ -609,10 +617,10 @@ jobs:
           # Do not add flags here -- see the CUDA_EXTRA note in the Build step.
           - variant: cuda-12.4
             cuda: '12.4'
-            cmake_flags: '-DGGML_CUDA=ON -DGGML_CUDA_CUB_3DOT2=ON'
+            cmake_flags: '-DGGML_CUDA=ON -DGGML_CUDA_CCCL_VERSION=v3.4.3'
           - variant: cuda-13.3
             cuda: '13.3'
-            cmake_flags: '-DGGML_CUDA=ON -DGGML_CUDA_CUB_3DOT2=ON'
+            cmake_flags: '-DGGML_CUDA=ON -DGGML_CUDA_CCCL_VERSION=v3.4.3'
 
     steps:
       - name: Clone
@@ -635,6 +643,7 @@ jobs:
         uses: ./.github/actions/windows-setup-cuda
         with:
           cuda_version: ${{ matrix.cuda }}
+          cuda_arch: x64
 
       - name: Install Vulkan SDK
         if: ${{ matrix.variant == 'vulkan' }}
@@ -710,16 +719,18 @@ jobs:
             }
 
       # Signed before staging, so the archive carries the signatures. Only the
-      # runtime the app runs (llama-server.exe and its DLLs): every file costs a
-      # KeyLocker signature, and the other tools were about 30 of ~47 per archive.
+      # runtime the app runs (llama-server.exe and its DLLs): every file is a
+      # Key Vault signing call and a timestamp request, and the other tools
+      # were about 30 of ~47 per archive.
       - name: Sign Windows binaries
         uses: ./.github/actions/windows-code-sign
         with:
           path: build\bin\Release
           scope: runtime
-          sm-api-key: ${{ secrets.SM_API_KEY }}
-          sm-client-cert-b64: ${{ secrets.SM_CLIENT_CERT_FILE_B64 }}
-          sm-client-cert-password: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          key-vault: ${{ vars.AZURE_KEY_VAULT }}
+          certificate: ${{ vars.AZURE_CODESIGN_CERT }}
 
       - name: Prepare archive
         shell: pwsh
@@ -754,6 +765,11 @@ jobs:
   windows-x64-rocm:
     needs: verify-version
     runs-on: windows-2022
+    # Same signing setup as windows-x64.
+    environment: codesign
+    permissions:
+      contents: read
+      id-token: write
     env:
       # ROCm wheels (TheRock). Keep in sync with the upstream `windows-rocm` job.
       ROCM_VERSION: "10.0.0"
@@ -923,9 +939,10 @@ jobs:
         uses: ./.github/actions/windows-code-sign
         with:
           path: hip-out
-          sm-api-key: ${{ secrets.SM_API_KEY }}
-          sm-client-cert-b64: ${{ secrets.SM_CLIENT_CERT_FILE_B64 }}
-          sm-client-cert-password: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          key-vault: ${{ vars.AZURE_KEY_VAULT }}
+          certificate: ${{ vars.AZURE_CODESIGN_CERT }}
 
       - name: Upload HIP backend
         uses: actions/upload-artifact@v4

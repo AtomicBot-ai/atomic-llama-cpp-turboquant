@@ -208,14 +208,8 @@ void ggml_cuda_flash_attn_ext_banded(ggml_backend_cuda_context & ctx, ggml_tenso
     const ggml_tensor * m   = dst->src[3];
     const ggml_tensor * rel = dst->src[5];
 
-    // route F16/BF16 K/V to the MMA kernel; keep this FP32 kernel for mixed types and strided rel
-    if (k->type != GGML_TYPE_F32 && v->type != GGML_TYPE_F32 &&
-        rel->type == GGML_TYPE_F32 && ggml_is_contiguous(rel) &&
-        // MMA ABI indexes rel by Q's batch: a singleton rel batch must take the stride-aware fallback
-        rel->ne[3] == q->ne[3] && rel->ne[0] <= (1 << 20)) {
-        ggml_cuda_flash_attn_ext(ctx, dst);
-        return;
-    }
+    // The banded relative bias is handled by this FP32 kernel only: the MMA banded path was
+    // dropped with the upstream b13047 FA data-loading refactor (src[5] is now kv_rows there).
 
     float scale;
     memcpy(&scale, dst->op_params, sizeof(scale));

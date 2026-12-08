@@ -2,6 +2,7 @@
 #include "ggml-cuda-kv-stream-testing.h"
 #include "testing.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <vector>

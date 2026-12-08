@@ -5,7 +5,7 @@
 #include "gguf.h"
 
 extern "C" {
-#include "sha256/sha256.h" // vendored in examples/gguf-hash/deps
+#include "hash/sha256/sha256.h" // vendor/hash (vendor::hash), was examples/gguf-hash/deps
 }
 
 #include <algorithm>

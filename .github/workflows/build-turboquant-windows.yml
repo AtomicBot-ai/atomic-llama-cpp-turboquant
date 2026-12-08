@@ -45,10 +45,10 @@ jobs:
             cmake_flags: '-DGGML_VULKAN=ON'
           - variant: cuda-12.4
             cuda: '12.4'
-            cmake_flags: '-DGGML_CUDA=ON -DGGML_CUDA_CUB_3DOT2=ON'
+            cmake_flags: '-DGGML_CUDA=ON -DGGML_CUDA_CCCL_VERSION=v3.4.3'
           - variant: cuda-13.3
             cuda: '13.3'
-            cmake_flags: '-DGGML_CUDA=ON -DGGML_CUDA_CUB_3DOT2=ON'
+            cmake_flags: '-DGGML_CUDA=ON -DGGML_CUDA_CCCL_VERSION=v3.4.3'
 
     steps:
       - name: Clone
@@ -73,6 +73,7 @@ jobs:
         uses: ./.github/actions/windows-setup-cuda
         with:
           cuda_version: ${{ matrix.cuda }}
+          cuda_arch: x64
 
       - name: Install Vulkan SDK
         if: ${{ matrix.variant == 'vulkan' }}
@@ -89,7 +90,7 @@ jobs:
       - name: Build
         id: cmake_build
         shell: cmd
-        # NOTE: GGML_CUDA_CUB_3DOT2 can be dropped once CCCL 3.2 ships in the CTK used here.
+        # NOTE: GGML_CUDA_CCCL_VERSION can be dropped once the CTK used here bundles CCCL >= 3.5 (CTK >= 13.5).
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
           cmake -S . -B build -G "Ninja Multi-Config" ^
