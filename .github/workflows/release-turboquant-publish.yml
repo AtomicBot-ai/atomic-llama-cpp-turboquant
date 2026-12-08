@@ -1,0 +1,195 @@
+name: Release TurboQuant publish from runs
+
+# Publishes a release from archives another run already built: the backends of
+# a release-turboquant.yml run (build_run_id) and, optionally, the macOS
+# archive of a release-turboquant-macos.yml run (mac_run_id). Same notes and
+# assets as the publish job of the main workflow.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (b<N>-X.Y.Z); must match TURBOQUANT_VERSION at that tag
+        required: true
+      build_run_id:
+        description: Run id of the release-turboquant.yml run that built the backends
+        required: true
+      mac_run_id:
+        description: Run id of the release-turboquant-macos.yml run (empty to publish without macOS)
+        required: false
+        default: ''
+
+jobs:
+  publish-release:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      actions: read
+
+    steps:
+      - name: Clone
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      - name: Check tag, version and changelog
+        run: |
+          FILE_VERSION=$(tr -d ' \n' < TURBOQUANT_VERSION)
+          [ "$FILE_VERSION" = "${{ inputs.tag }}" ] || { echo "::error::tag ${{ inputs.tag }} != TURBOQUANT_VERSION $FILE_VERSION"; exit 1; }
+          grep -qx "## ${{ inputs.tag }}" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for ${{ inputs.tag }}"; exit 1; }
+
+      - name: Download archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: archive-*
+          path: archives
+          merge-multiple: true
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download macOS archive
+        if: ${{ inputs.mac_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: archive-macos-arm64
+          path: archives
+          run-id: ${{ inputs.mac_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # The Windows ROCm archive is the CPU archive plus the HIP payload from
+      # windows-x64-rocm. Either input may be missing when a build job failed;
+      # then the archive is simply absent and the notes call it out.
+      - name: Download Windows HIP backend
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: hip-windows-x64-rocm
+          path: hip-windows
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Assemble Windows ROCm archive
+        run: |
+          CPU_ZIP=archives/llama-turboquant-windows-x64-cpu.zip
+          if [ ! -f "$CPU_ZIP" ] || [ ! -f hip-windows/ggml-hip.dll ]; then
+            echo "windows-x64-rocm: inputs missing, skipping"
+            exit 0
+          fi
+          rm -rf rocm-win && mkdir rocm-win
+          unzip -q "$CPU_ZIP" -d rocm-win
+          cp -r hip-windows/. rocm-win/build/bin/
+          cat > rocm-win/build/bin/README-ROCm.txt << 'EOF'
+          AMD ROCm (HIP) build for Windows x64.
+
+          Self-contained: ggml-hip.dll plus the matching HIP runtime
+          (amdhip64_7.dll, rocm_kpack.dll, amd_comgr.dll) and the BLAS stack it
+          links (hipblas, rocblas, libhipblaslt, rocsolver, origami). No ROCm
+          SDK install is needed, only a current AMD Adrenalin driver.
+
+          Targets: gfx1030 (RX 6000), gfx1100/1101/1102/1103 (RX 7000, Radeon
+          780M/760M), gfx1150/gfx1151 (Ryzen AI 300 / Ryzen AI Max, Strix Halo),
+          gfx1200/gfx1201 (RX 9000). Other GPUs: use the Vulkan build.
+
+          llama-server picks the HIP device automatically; check with
+          `llama-server --list-devices`. To force the CPU backend instead,
+          delete ggml-hip.dll.
+          EOF
+          (cd rocm-win && zip -qr ../archives/llama-turboquant-windows-x64-rocm.zip build)
+          ls -lh archives/llama-turboquant-windows-x64-rocm.zip
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          VERSION=$(tr -d ' \n' < TURBOQUANT_VERSION)
+          TAG="${{ inputs.tag }}"
+          UPSTREAM_BASE="${VERSION%%-*}"
+          ls -lh archives/
+
+          # A build job may have failed (if: always() above). Publish whatever
+          # archives exist and call out anything missing in the notes.
+          EXPECTED="linux-x64-cpu linux-x64-vulkan linux-x64-cuda-12.4 linux-x64-cuda-13.3 linux-arm64-cuda-13.3 linux-x64-rocm windows-x64-cpu windows-x64-vulkan windows-x64-cuda-12.4 windows-x64-cuda-13.3 windows-x64-rocm macos-arm64"
+          MISSING=""
+          for b in $EXPECTED; do
+            ls archives/ | grep -q "llama-turboquant-${b}\." || MISSING="$MISSING $b"
+          done
+
+          # The human-written part of the notes. verify-version already refused
+          # the release if this section is missing, so it is here.
+          CHANGES=$(awk -v hdr="## ${VERSION}" '
+            $0 == hdr { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md)
+
+          # Everything since the previous release tag, for traceability. Nobody
+          # reads it, which is exactly why it is collapsed and not the headline.
+          PREV_TAG=$(git tag --list 'b[0-9]*-[0-9]*.[0-9]*.[0-9]*' --sort=-creatordate | grep -vFx "$TAG" | head -1)
+          if [ -n "$PREV_TAG" ]; then
+            # Capped: a sync with upstream brings thousands of commits, and the whole
+            # list once made the notes too long for one command line (exit 126).
+            N_COMMITS=$(git rev-list --no-merges --count "${PREV_TAG}..HEAD")
+            COMMITS=$(git log --no-merges --pretty='- %s' "${PREV_TAG}..HEAD" | head -200)
+            if [ "$N_COMMITS" -gt 200 ]; then
+              COMMITS="${COMMITS}
+          - ... and $((N_COMMITS - 200)) more: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}"
+            fi
+          else
+            COMMITS="- (no previous release tag found)"
+          fi
+
+          NOTES="## TurboQuant ${VERSION}
+          ${CHANGES}
+          ### Downloads
+
+          | Backend | Asset |
+          |---|---|
+          | Linux x64 CPU only | \`llama-turboquant-linux-x64-cpu.tar.gz\` |
+          | Linux x64 Vulkan (+ portable CPU) | \`llama-turboquant-linux-x64-vulkan.tar.gz\` |
+          | Linux x64 CUDA 12.4, older drivers (+ portable CPU) | \`llama-turboquant-linux-x64-cuda-12.4.tar.gz\` |
+          | Linux x64 CUDA 13.3 (+ portable CPU) | \`llama-turboquant-linux-x64-cuda-13.3.tar.gz\` |
+          | Linux arm64 CUDA 13.3, DGX Spark / GB10 (+ portable CPU) | \`llama-turboquant-linux-arm64-cuda-13.3.tar.gz\` |
+          | Linux x64 AMD ROCm, RDNA2-RDNA4 (+ portable CPU) | \`llama-turboquant-linux-x64-rocm.tar.gz\` |
+          | Windows x64 CPU | \`llama-turboquant-windows-x64-cpu.zip\` |
+          | Windows x64 Vulkan | \`llama-turboquant-windows-x64-vulkan.zip\` |
+          | Windows x64 CUDA 12.4 | \`llama-turboquant-windows-x64-cuda-12.4.zip\` |
+          | Windows x64 CUDA 13.3 | \`llama-turboquant-windows-x64-cuda-13.3.zip\` |
+          | Windows x64 AMD ROCm, RDNA2-RDNA4 + Ryzen AI (HIP runtime and rocBLAS bundled) | \`llama-turboquant-windows-x64-rocm.zip\` |
+          | macOS ARM64 (Metal, signed + notarized) | \`llama-turboquant-macos-arm64.zip\` |
+
+          The Linux AMD ROCm archive targets RDNA2 through RDNA4 (gfx1030/1100/1101/1102/1103/1150/1151/1200/1201) and CDNA (gfx90a, gfx942, gfx950 -- Instinct MI200/MI300/MI350) in a single archive, and needs the ROCm runtime installed on the system. The Windows AMD ROCm archive covers the same RDNA targets, bundles the HIP runtime and rocBLAS, and only needs a current Adrenalin driver. Older GCN cards: use the Vulkan build.
+
+          The Linux arm64 CUDA archive is built for NVIDIA DGX Spark (GB10, sm_121); other arm64 NVIDIA machines (GH200, GB200, Thor) run it too but JIT the kernels from PTX on first launch.
+
+          <details>
+          <summary>All commits since ${PREV_TAG}</summary>
+
+          ${COMMITS}
+          </details>
+
+          <details>
+          <summary>What every archive contains, and how versions work</summary>
+
+          - \`llama-server\` with \`--cache-type-k turbo3\` / \`turbo4\` support
+          - \`llama-cli\`, \`llama-bench\`, \`llama-perplexity\`, \`llama-quantize\`
+
+          Built from \`master\` at commit \`${SHORT_SHA}\`, based on upstream llama.cpp \`${UPSTREAM_BASE}\`.
+
+          \`<upstream-base>-<fork-semver>\`: \`${UPSTREAM_BASE}\` is the upstream llama.cpp build this fork is based on, \`${VERSION#*-}\` is the TurboQuant fork version. \`llama-server --version\` prints the upstream version on its first line and \`turboquant: ${VERSION}\` below it.
+          </details>"
+
+          if [ -n "$MISSING" ]; then
+            NOTES="$NOTES
+
+          ⚠️ **Missing backends in this build:**${MISSING} — see the failed jobs of run ${{ inputs.build_run_id }}."
+          fi
+
+          printf '%s\n' "$NOTES" > release-notes.md
+          gh release create "$TAG" \
+            --target "$(git rev-parse HEAD)" \
+            --title "TurboQuant ${VERSION}" \
+            --latest \
+            --notes-file release-notes.md \
+            archives/*
