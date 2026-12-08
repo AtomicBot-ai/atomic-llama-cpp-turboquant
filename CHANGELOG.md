@@ -10,6 +10,56 @@ commit list underneath.
 
 Releases before `b10269-1.5.0` predate this file; see the git history.
 
+## b13047-3.0.0
+
+### Added
+
+- **New upstream base: llama.cpp `b13047`** (2026-12-07), up from `b10298`. Everything
+  upstream shipped in between comes with it, TurboQuant K/V and our own kernels on top.
+- **Qwen4 release GGUFs** (the `qwen4` pre-tokenizer and the merged `attn_qkv_gate`,
+  `ssm_beta_alpha` and `hc_*_down_inject` tensors). Checked on Apple Silicon with
+  Qwen4-35B-A3B UD-Q4_K_M: perplexity 3.1919 with an f16 cache, the same as upstream
+  `b12977`, and 3.1929 with `turbo3`. TurboQuant K/V now also covers the Qwen4 sparse
+  attention path and the chained MTP head.
+- **`F8_E4M3`** weights from upstream.
+
+### Changed
+
+- **`turbo2` kept its name but moved to type id 51** (upstream took 43 for `F8_E4M3`).
+  It is a cache type, never a weight type, so model files are not affected. Slot or
+  session state saved by an older build with a `turbo2` cache no longer loads; start
+  the session again.
+- **ConvRot file-type ids moved**: `LLAMA_FTYPE_MOSTLY_Q8_CR` is now 47 (was 42).
+  `Q8_CR` files made by older builds load as before, since every tensor carries its own
+  type; only the file type name in the log reads `F8_E4M3`.
+- **Indexer caches of DeepSeek sparse attention models** (DSA, MSA, DSV4) use `q8_0`
+  when the main cache is set to a `turbo` type, instead of taking the `turbo` type too.
+- **`llama-server --api-key` now also guards `/models` and `/v1/models`** (upstream
+  #26347). Clients that list models from a server with a key must send it.
+- **`llama-server --decision`** maps the model file under the default `--load-mode auto`,
+  as model loading in llama.cpp does.
+
+### Fixed
+
+- **TQ3_1S / TQ4_1S matrix multiply** gave wrong results when the activations were not
+  contiguous in memory (dense and MoE). Now that path only runs on contiguous input.
+- **Metal flash attention**: large batches on the vector kernel overran a scratch buffer;
+  fixed. On Metal, `turbo` K/V needs a head size that is a multiple of 32; other head
+  sizes fall back instead of failing to compile the shader library.
+- **Gemma 4 prompt speed on Metal**: head size 512 stays on the faster kernel
+  (measured 809 tokens/s prompt processing on an Apple Silicon Mac, up from 783).
+
+### Measured on an Apple Silicon Mac (this build vs `b10298-2.1.0`)
+
+| Model | Cache | Perplexity new / old | Prompt tok/s new / old |
+|---|---|---|---|
+| Qwen3.5-4B | `turbo3` | 5.054 / 5.051 | 1002 / 842 |
+| Gemma 4 26B-A4B | `turbo3` | 70.89 / 71.66 | 809 / 783 |
+
+All Metal backend op tests pass (flash attention with `turbo` K/V 3722/3722). The CUDA,
+ROCm, Vulkan, Windows and Linux builds pass CI; they were not run on real hardware for
+this release.
+
 ## b10298-2.1.0
 
 ### Added
