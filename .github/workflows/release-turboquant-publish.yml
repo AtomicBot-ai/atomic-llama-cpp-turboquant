@@ -6,6 +6,8 @@ name: Release TurboQuant publish from runs
 # assets as the publish job of the main workflow.
 
 on:
+  push:
+    branches: ['release-publish/**']
   workflow_dispatch:
     inputs:
       tag:
@@ -30,14 +32,14 @@ jobs:
       - name: Clone
         uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.tag || 'b13047-3.0.0' }}
           fetch-depth: 0
 
       - name: Check tag, version and changelog
         run: |
           FILE_VERSION=$(tr -d ' \n' < TURBOQUANT_VERSION)
-          [ "$FILE_VERSION" = "${{ inputs.tag }}" ] || { echo "::error::tag ${{ inputs.tag }} != TURBOQUANT_VERSION $FILE_VERSION"; exit 1; }
-          grep -qx "## ${{ inputs.tag }}" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for ${{ inputs.tag }}"; exit 1; }
+          [ "$FILE_VERSION" = "${{ inputs.tag || 'b13047-3.0.0' }}" ] || { echo "::error::tag ${{ inputs.tag || 'b13047-3.0.0' }} != TURBOQUANT_VERSION $FILE_VERSION"; exit 1; }
+          grep -qx "## ${{ inputs.tag || 'b13047-3.0.0' }}" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for ${{ inputs.tag || 'b13047-3.0.0' }}"; exit 1; }
 
       - name: Download archives
         uses: actions/download-artifact@v4
@@ -45,16 +47,16 @@ jobs:
           pattern: archive-*
           path: archives
           merge-multiple: true
-          run-id: ${{ inputs.build_run_id }}
+          run-id: ${{ inputs.build_run_id || '48062709931' }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download macOS archive
-        if: ${{ inputs.mac_run_id != '' }}
+        if: ${{ (inputs.mac_run_id || '48122471461') != '' }}
         uses: actions/download-artifact@v4
         with:
           name: archive-macos-arm64
           path: archives
-          run-id: ${{ inputs.mac_run_id }}
+          run-id: ${{ inputs.mac_run_id || '48122471461' }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # The Windows ROCm archive is the CPU archive plus the HIP payload from
@@ -66,7 +68,7 @@ jobs:
         with:
           name: hip-windows-x64-rocm
           path: hip-windows
-          run-id: ${{ inputs.build_run_id }}
+          run-id: ${{ inputs.build_run_id || '48062709931' }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Assemble Windows ROCm archive
@@ -104,7 +106,7 @@ jobs:
         run: |
           SHORT_SHA=$(git rev-parse --short HEAD)
           VERSION=$(tr -d ' \n' < TURBOQUANT_VERSION)
-          TAG="${{ inputs.tag }}"
+          TAG="${{ inputs.tag || 'b13047-3.0.0' }}"
           UPSTREAM_BASE="${VERSION%%-*}"
           ls -lh archives/
 
@@ -183,7 +185,7 @@ jobs:
           if [ -n "$MISSING" ]; then
             NOTES="$NOTES
 
-          ⚠️ **Missing backends in this build:**${MISSING} — see the failed jobs of run ${{ inputs.build_run_id }}."
+          ⚠️ **Missing backends in this build:**${MISSING} — see the failed jobs of run ${{ inputs.build_run_id || '48062709931' }}."
           fi
 
           printf '%s\n' "$NOTES" > release-notes.md
