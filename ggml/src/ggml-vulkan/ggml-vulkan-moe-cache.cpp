@@ -39,6 +39,14 @@
 // One variant per weight type (see process_shaders()).
 #include "ggml-vulkan-shaders.hpp"
 
+// IQ1/IQ2/IQ3 grid tables (upstream b13047 moved them out of types.glsl into a
+// host-uploaded buffer). Packed by ggml-vulkan.cpp in the vk_iq_grids layout;
+// returns the byte size, fills dst when it is large enough.
+extern "C" size_t ggml_vulkan_moe_cache_iq_grids(void * dst, size_t dst_size);
+
+// Must match IQ_GRID_BINDING in vulkan-shaders/types.glsl and ggml-vulkan-types.h.
+static constexpr uint32_t MOE_CACHE_IQ_GRID_BINDING = 12;
+
 extern const uint64_t moe_cache_mv_q8_0_len;
 extern const unsigned char moe_cache_mv_q8_0_data[];
 extern const uint64_t moe_cache_mv_q4_0_len;
@@ -172,6 +180,7 @@ struct moe_cache_vulkan_device : public moe_cache_device {
     vk_buf out_buf;
     vk_buf params_buf;
     vk_buf staging;      // host-visible, transfer src+dst
+    vk_buf iq_grid_buf;  // IQ1/2/3 grid tables, bound at MOE_CACHE_IQ_GRID_BINDING
     std::vector<float> h_act; // host scratch for quantized activations
     size_t h_act_cap_bytes = 0;
 
@@ -185,6 +194,7 @@ struct moe_cache_vulkan_device : public moe_cache_device {
         destroy_buf(out_buf);
         destroy_buf(params_buf);
         destroy_buf(staging);
+        destroy_buf(iq_grid_buf);
 
         if (ds_pool) {
             vkDestroyDescriptorPool(vk_device, ds_pool, nullptr);
@@ -496,9 +506,58 @@ static VkPipeline vk_moe_pipeline_create(moe_cache_vulkan_device & dev,
     return pipeline;
 }
 
+// Upload the IQ grid tables once and point binding MOE_CACHE_IQ_GRID_BINDING of
+// the (single, persistent) descriptor set at them. Per-dispatch updates only
+// rewrite bindings 0-4, so this write stays valid for the set's lifetime.
+// Mirrors ggml_vk_init_iq_grids + the IQ_GRID_BINDING write in
+// ggml_pipeline_allocate_descriptor_sets.
+static bool vk_init_iq_grids(moe_cache_vulkan_device & dev) {
+    const size_t grid_bytes = ggml_vulkan_moe_cache_iq_grids(nullptr, 0);
+    std::vector<uint8_t> grids(grid_bytes);
+    ggml_vulkan_moe_cache_iq_grids(grids.data(), grids.size());
+
+    const VkMemoryPropertyFlags props = dev.host_mapped
+        ? (VkMemoryPropertyFlags)(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
+                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                  VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
+        : (VkMemoryPropertyFlags)VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    if (!dev.host_mapped) {
+        usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        // vk_buf_upload stages through dev.staging; reserve it with both transfer
+        // directions so later downloads that reuse it stay valid.
+        if (!vk_buf_reserve(dev, dev.staging, grid_bytes,
+                            VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                            VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
+            return false;
+        }
+    }
+    if (!vk_buf_create(dev, grid_bytes, usage, props, dev.iq_grid_buf)) {
+        return false;
+    }
+    if (!vk_buf_upload(dev, dev.iq_grid_buf, 0, grids.data(), grid_bytes)) {
+        return false;
+    }
+
+    VkDescriptorBufferInfo grid_info = {dev.iq_grid_buf.buffer, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet write = {};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = dev.ds;
+    write.dstBinding = MOE_CACHE_IQ_GRID_BINDING;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    write.pBufferInfo = &grid_info;
+    vkUpdateDescriptorSets(dev.vk_device, 1, &write, 0, nullptr);
+    return true;
+}
+
 static bool vk_load_pipelines(moe_cache_vulkan_device & dev) {
-    // descriptor set layout: 4 storage buffers + 1 uniform buffer
-    VkDescriptorSetLayoutBinding bindings[5] = {};
+    // descriptor set layout: 4 storage buffers + 1 uniform buffer, plus the IQ
+    // grid storage buffer at MOE_CACHE_IQ_GRID_BINDING (declared by types.glsl
+    // in the IQ1/IQ2/IQ3 variants; the other variants simply don't access it).
+    VkDescriptorSetLayoutBinding bindings[6] = {};
     for (int i = 0; i < 4; i++) {
         bindings[i].binding = i;
         bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -509,10 +568,14 @@ static bool vk_load_pipelines(moe_cache_vulkan_device & dev) {
     bindings[4].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     bindings[4].descriptorCount = 1;
     bindings[4].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    bindings[5].binding = MOE_CACHE_IQ_GRID_BINDING;
+    bindings[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    bindings[5].descriptorCount = 1;
+    bindings[5].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
 
     VkDescriptorSetLayoutCreateInfo dslci = {};
     dslci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    dslci.bindingCount = 5;
+    dslci.bindingCount = 6;
     dslci.pBindings = bindings;
     if (vkCreateDescriptorSetLayout(dev.vk_device, &dslci, nullptr, &dev.ds_layout) != VK_SUCCESS) {
         return false;
@@ -559,7 +622,7 @@ static bool vk_load_pipelines(moe_cache_vulkan_device & dev) {
 
     VkDescriptorPoolSize pool_sizes[2] = {};
     pool_sizes[0].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    pool_sizes[0].descriptorCount = 4 * 4;
+    pool_sizes[0].descriptorCount = 5 * 4;
     pool_sizes[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     pool_sizes[1].descriptorCount = 4;
 
@@ -578,6 +641,10 @@ static bool vk_load_pipelines(moe_cache_vulkan_device & dev) {
     dsai.descriptorSetCount = 1;
     dsai.pSetLayouts = &dev.ds_layout;
     if (vkAllocateDescriptorSets(dev.vk_device, &dsai, &dev.ds) != VK_SUCCESS) {
+        return false;
+    }
+    if (!vk_init_iq_grids(dev)) {
+        MOE_CACHE_LOG("[moe-cache] Vulkan: IQ grid table upload failed\n");
         return false;
     }
     return true;

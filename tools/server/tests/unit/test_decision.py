@@ -24,9 +24,10 @@ CARD = {"schema": "atomic.executor-card/1", "name": "A", "kind": "local"}
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../..")
 
 
-# overrides the conftest fixture: the other presets download models, this module stays offline
+# overrides the conftest fixture of the same name (upstream renamed it from do_something to
+# load_server_presets): the other presets download models, this module stays offline
 @pytest.fixture(scope="module", autouse=True)
-def do_something():
+def load_server_presets():
     yield
 
 
@@ -858,8 +859,12 @@ def test_api_key():
                               headers={"Authorization": "Bearer sk-decision"})
     assert res.status_code == 200
     assert server.make_request("GET", "/props").status_code == 401
-    for path in ["/health", "/v1/health", "/models", "/v1/models"]:
+    for path in ["/health", "/v1/health"]:
         assert server.make_request("GET", path).status_code == 200, path
+    # upstream #26347: the model list needs the key once authentication is on
+    for path in ["/models", "/v1/models"]:
+        assert server.make_request("GET", path).status_code == 401, path
+        assert server.make_request("GET", path, headers={"Authorization": "Bearer sk-decision"}).status_code == 200, path
 
 
 def metric(name: str) -> float:

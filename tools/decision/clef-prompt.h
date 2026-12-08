@@ -2,7 +2,7 @@
 
 // Clef prompt: encode_record of joint_schema_model.py (Cloudflare/clef, Cloudflare/clef-flash).
 // The pieces of the prompt are tokenized one by one, as the model was trained. The question text and
-// every option text are spans that the joint head reads (llama_set_decision_order).
+// every option text are spans that the joint head reads (llama_batch_ext_set_pool_span[_type]).
 
 #include "decision.h"
 
@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-// same values as enum llama_decision_order in src/llama-ext.h
+// same values as enum llama_pool_span_type in src/llama-ext.h (LLAMA_POOL_SPAN_TYPE_DEFAULT, _DECISION_*)
 #define CLEF_ORDER_NONE            0
 #define CLEF_ORDER_QUESTION_NOUL   1
 #define CLEF_ORDER_QUESTION_CHOICE 2
