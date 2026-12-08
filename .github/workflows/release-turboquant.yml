@@ -1176,7 +1176,14 @@ jobs:
           # reads it, which is exactly why it is collapsed and not the headline.
           PREV_TAG=$(git tag --list 'b[0-9]*-[0-9]*.[0-9]*.[0-9]*' --sort=-creatordate | grep -vFx "$TAG" | head -1)
           if [ -n "$PREV_TAG" ]; then
-            COMMITS=$(git log --no-merges --pretty='- %s' "${PREV_TAG}..HEAD")
+            # Capped: a sync with upstream brings thousands of commits, and the whole
+            # list once made the notes too long for one command line (exit 126).
+            N_COMMITS=$(git rev-list --no-merges --count "${PREV_TAG}..HEAD")
+            COMMITS=$(git log --no-merges --pretty='- %s' "${PREV_TAG}..HEAD" | head -200)
+            if [ "$N_COMMITS" -gt 200 ]; then
+              COMMITS="${COMMITS}
+          - ... and $((N_COMMITS - 200)) more: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}"
+            fi
           else
             COMMITS="- (no previous release tag found)"
           fi
@@ -1218,7 +1225,7 @@ jobs:
 
           Built from \`master\` at commit \`${SHORT_SHA}\`, based on upstream llama.cpp \`${UPSTREAM_BASE}\`.
 
-          \`<upstream-base>-<fork-semver>\`: \`${UPSTREAM_BASE}\` is the upstream llama.cpp build this fork is based on, \`${VERSION#*-}\` is the TurboQuant fork version. \`llama-server --version\` reports \`version: ${VERSION}\`.
+          \`<upstream-base>-<fork-semver>\`: \`${UPSTREAM_BASE}\` is the upstream llama.cpp build this fork is based on, \`${VERSION#*-}\` is the TurboQuant fork version. \`llama-server --version\` prints the upstream version on its first line and \`turboquant: ${VERSION}\` below it.
           </details>"
 
           if [ -n "$MISSING" ]; then
@@ -1227,9 +1234,10 @@ jobs:
           ⚠️ **Missing backends in this build:**${MISSING} — see the failed jobs of run ${{ github.run_id }}."
           fi
 
+          printf '%s\n' "$NOTES" > release-notes.md
           gh release create "$TAG" \
-            --target "${{ github.sha }}" \
+            --target "$(git rev-parse HEAD)" \
             --title "TurboQuant ${VERSION}" \
             --latest \
-            --notes "$NOTES" \
+            --notes-file release-notes.md \
             archives/*
