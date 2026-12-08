@@ -953,7 +953,7 @@ jobs:
 
   macos-arm64:
     needs: verify-version
-    runs-on: macos-latest
+    runs-on: macos-15  # macos-latest queues for hours (runner capacity); macos-15 is arm64 too
 
     steps:
       - name: Clone

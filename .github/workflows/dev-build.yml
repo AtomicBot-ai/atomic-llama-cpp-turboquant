@@ -1007,7 +1007,7 @@ jobs:
           retention-days: 14
 
   macos-arm64:
-    runs-on: macos-latest
+    runs-on: macos-15  # macos-latest queues for hours (runner capacity); macos-15 is arm64 too
 
     steps:
       - name: Clone
