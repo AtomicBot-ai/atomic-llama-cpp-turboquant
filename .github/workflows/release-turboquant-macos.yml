@@ -17,7 +17,9 @@ on:
 
 jobs:
   macos-arm64:
-    runs-on: macos-15  # macos-latest queues for hours (runner capacity); macos-15 is arm64 too
+    # Apple-silicon runners were unavailable for hours (08.12.2026); this Intel runner
+    # cross-compiles the arm64 build. GGML_NATIVE is off so the host CPU sets no flags.
+    runs-on: macos-15-intel
 
     steps:
       - name: Clone
@@ -66,6 +68,9 @@ jobs:
             -DBUILD_SHARED_LIBS=OFF \
             -DLLAMA_CURL=OFF \
             -DLLAMA_OPENSSL=OFF \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DGGML_NATIVE=OFF \
+            -DGGML_CPU_ARM_ARCH=armv8.4-a+dotprod \
             -DGGML_METAL=ON \
             -DGGML_METAL_USE_BF16=ON \
             -DGGML_METAL_EMBED_LIBRARY=ON \
