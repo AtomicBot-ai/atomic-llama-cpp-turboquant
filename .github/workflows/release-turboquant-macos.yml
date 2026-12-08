@@ -7,6 +7,8 @@ name: Release TurboQuant macOS only
 # cancelled for lack of runners; nothing else is rebuilt.
 
 on:
+  push:
+    branches: ['release-macos/**']
   workflow_dispatch:
     inputs:
       tag:
@@ -21,7 +23,7 @@ jobs:
       - name: Clone
         uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.tag || 'b13047-3.0.0' }}
           fetch-depth: 0
 
       - name: ccache
