@@ -10,6 +10,14 @@ commit list underneath.
 
 Releases before `b10269-1.5.0` predate this file; see the git history.
 
+## b10298-2.1.1
+
+This rollback release restores the TurboQuant 2.1.0 engine on upstream llama.cpp b10298 after the b13047-3.0.0 update.
+
+- Session and slot files saved by b10298-2.1.0 can be restored. Files saved by b13047-3.0.0 require that engine. Restart the session after switching from 3.0.0.
+- Qwen4 release GGUFs require a newer engine. The previous command-line flags and model-list behavior are restored.
+- If Atomic Chat still selects an installed b13047-3.0.0 backend, select b10298-2.1.1 manually.
+
 ## b10298-2.1.0
 
 ### Added

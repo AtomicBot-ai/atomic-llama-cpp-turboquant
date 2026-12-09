@@ -936,7 +936,7 @@ jobs:
 
   macos-arm64:
     needs: verify-version
-    runs-on: macos-latest
+    runs-on: macos-15
 
     steps:
       - name: Clone
@@ -1066,10 +1066,6 @@ jobs:
   # build job — if anything failed, no release is published at all.
   publish-release:
     needs: [verify-version, linux-x64-cpu, linux-x64-vulkan, linux-x64-cuda-12-4, linux-x64-cuda-13-3, linux-arm64-cuda-13-3, linux-x64-rocm, windows-x64, windows-x64-rocm, macos-arm64]
-    # Publish even if some backend build failed, so one broken backend never
-    # blocks shipping the others (the notes call out what is missing). Still
-    # requires the version check to pass.
-    if: ${{ always() && needs.verify-version.result == 'success' }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -1087,12 +1083,9 @@ jobs:
           path: archives
           merge-multiple: true
 
-      # The Windows ROCm archive is the CPU archive plus the HIP payload from
-      # windows-x64-rocm. Either input may be missing when a build job failed;
-      # then the archive is simply absent and the notes call it out.
+      # The Windows ROCm archive combines the CPU archive and the HIP payload.
       - name: Download Windows HIP backend
         uses: actions/download-artifact@v4
-        continue-on-error: true
         with:
           name: hip-windows-x64-rocm
           path: hip-windows
@@ -1101,8 +1094,8 @@ jobs:
         run: |
           CPU_ZIP=archives/llama-turboquant-windows-x64-cpu.zip
           if [ ! -f "$CPU_ZIP" ] || [ ! -f hip-windows/ggml-hip.dll ]; then
-            echo "windows-x64-rocm: inputs missing, skipping"
-            exit 0
+            echo "::error::Missing Windows ROCm inputs"
+            exit 1
           fi
           rm -rf rocm-win && mkdir rocm-win
           unzip -q "$CPU_ZIP" -d rocm-win
@@ -1139,13 +1132,65 @@ jobs:
           UPSTREAM_BASE="${VERSION%%-*}"
           ls -lh archives/
 
-          # A build job may have failed (if: always() above). Publish whatever
-          # archives exist and call out anything missing in the notes.
-          EXPECTED="linux-x64-cpu linux-x64-vulkan linux-x64-cuda-12.4 linux-x64-cuda-13.3 linux-arm64-cuda-13.3 linux-x64-rocm windows-x64-cpu windows-x64-vulkan windows-x64-cuda-12.4 windows-x64-cuda-13.3 windows-x64-rocm macos-arm64"
-          MISSING=""
-          for b in $EXPECTED; do
-            ls archives/ | grep -q "llama-turboquant-${b}\." || MISSING="$MISSING $b"
+          for asset in \
+            llama-turboquant-linux-arm64-cuda-13.3.tar.gz \
+            llama-turboquant-linux-arm64-cuda-13.3.zip \
+            llama-turboquant-linux-x64-cpu.tar.gz \
+            llama-turboquant-linux-x64-cpu.zip \
+            llama-turboquant-linux-x64-cuda-12.4.tar.gz \
+            llama-turboquant-linux-x64-cuda-12.4.zip \
+            llama-turboquant-linux-x64-cuda-13.3.tar.gz \
+            llama-turboquant-linux-x64-cuda-13.3.zip \
+            llama-turboquant-linux-x64-rocm.tar.gz \
+            llama-turboquant-linux-x64-rocm.zip \
+            llama-turboquant-linux-x64-vulkan.tar.gz \
+            llama-turboquant-linux-x64-vulkan.zip \
+            llama-turboquant-macos-arm64.tar.gz \
+            llama-turboquant-macos-arm64.zip \
+            llama-turboquant-windows-x64-cpu.zip \
+            llama-turboquant-windows-x64-cuda-12.4.zip \
+            llama-turboquant-windows-x64-cuda-13.3.zip \
+            llama-turboquant-windows-x64-rocm.zip \
+            llama-turboquant-windows-x64-vulkan.zip
+          do
+            if [ ! -s "archives/$asset" ]; then
+              echo "::error::Missing release asset: $asset"
+              exit 1
+            fi
           done
+
+          mkdir -p release-index
+          python3 - "$TAG" "$(git rev-parse HEAD)" > release-index/index.json <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          tag, commit = sys.argv[1:]
+          prefix = "llama-turboquant-"
+          variants = []
+          for archive in sorted(Path("archives").iterdir()):
+              name = archive.name
+              if not name.startswith(prefix):
+                  continue
+              if name.endswith(".tar.gz"):
+                  variant = name[len(prefix):-len(".tar.gz")]
+              elif name.startswith(prefix + "windows-") and name.endswith(".zip"):
+                  variant = name[len(prefix):-len(".zip")]
+              else:
+                  continue
+              variants.append({"id": variant, "asset": name, "size": archive.stat().st_size})
+
+          json.dump({
+              "schema_version": 1,
+              "releases": [{
+                  "tag": tag,
+                  "commit": commit,
+                  "prerelease": False,
+                  "title": f"TurboQuant {tag}",
+                  "variants": variants,
+              }],
+          }, sys.stdout, indent=2)
+          PY
 
           # The human-written part of the notes. verify-version already refused
           # the release if this section is missing, so it is here.
@@ -1157,7 +1202,7 @@ jobs:
 
           # Everything since the previous release tag, for traceability. Nobody
           # reads it, which is exactly why it is collapsed and not the headline.
-          PREV_TAG=$(git tag --list 'b[0-9]*-[0-9]*.[0-9]*.[0-9]*' --sort=-creatordate | grep -vFx "$TAG" | head -1)
+          PREV_TAG=$(git tag --merged HEAD --list 'b[0-9]*-[0-9]*.[0-9]*.[0-9]*' --sort=-creatordate | grep -vFx "$TAG" | head -1)
           if [ -n "$PREV_TAG" ]; then
             COMMITS=$(git log --no-merges --pretty='- %s' "${PREV_TAG}..HEAD")
           else
@@ -1199,20 +1244,15 @@ jobs:
           - \`llama-server\` with \`--cache-type-k turbo3\` / \`turbo4\` support
           - \`llama-cli\`, \`llama-bench\`, \`llama-perplexity\`, \`llama-quantize\`
 
-          Built from \`master\` at commit \`${SHORT_SHA}\`, based on upstream llama.cpp \`${UPSTREAM_BASE}\`.
+          Built at commit \`${SHORT_SHA}\`, based on upstream llama.cpp \`${UPSTREAM_BASE}\`.
 
           \`<upstream-base>-<fork-semver>\`: \`${UPSTREAM_BASE}\` is the upstream llama.cpp build this fork is based on, \`${VERSION#*-}\` is the TurboQuant fork version. \`llama-server --version\` reports \`version: ${VERSION}\`.
           </details>"
 
-          if [ -n "$MISSING" ]; then
-            NOTES="$NOTES
-
-          ⚠️ **Missing backends in this build:**${MISSING} — see the failed jobs of run ${{ github.run_id }}."
-          fi
-
+          printf '%s\n' "$NOTES" > release-notes.md
           gh release create "$TAG" \
             --target "${{ github.sha }}" \
             --title "TurboQuant ${VERSION}" \
             --latest \
-            --notes "$NOTES" \
-            archives/*
+            --notes-file release-notes.md \
+            release-index/index.json archives/*
